@@ -1,0 +1,229 @@
+# dsh-session-board / 会话看板
+
+**dsh-session-board** (Session board) is a plugin for the DeepSeek Harness (DSH).
+It solves one core problem: **when many Sessions run concurrently, you cannot
+tell which one is still working and which one is waiting for you.** The board
+collects every main Session across all projects into one sidebar panel, so at a
+glance you see which Session is running, awaiting your approval, or failed —
+and the moment an operation finishes, fails, or needs you, it raises a timely
+reminder: a native Windows toast, an in-page card, a chime, or even a Feishu
+group bot via webhook. No more switching between Sessions to check progress, and
+no more missed approvals. Chinese version: [README.zh-CN.md](README.zh-CN.md).
+
+![Running view](docs/running.png)
+
+## Installation / 安装
+
+DSH plugins install as bundles. Two ways to install this plugin:
+
+### Option 1: install from a local directory
+
+1. Clone this repository:
+
+   ```bash
+   git clone https://github.com/caojianfei/dsh-session-board.git
+   ```
+
+2. Open the **Plugins** page in DSH, click **Add plugin**, and pick the cloned
+   `dsh-session-board` directory. DSH runs `pnpm install` for you (the only
+   dependency is `node-notifier`, used for Windows toasts) and registers the
+   bundle.
+3. Confirm the bundle row is enabled on the **Plugins** page; the Session board
+   icon then appears in the sidebar.
+
+### Option 2: reference it from your profile config
+
+If you manage your profile's `cordis.patch.yml` directly, mount this directory
+as a local package there; a local-directory install is linked, so edits to the
+files take effect at the next profile recomposition.
+
+### Requirements
+
+- DSH `^0.3.0-rc.4` (see `engines.dsh` in `package.json`).
+- Windows toasts require the Host to run on Windows; everything else (the
+  board, in-page reminder cards, webhook push) is platform-independent.
+
+## States / 状态
+
+The board has exactly four states:
+
+| State | Meaning |
+|---|---|
+| 进行中 (running) | The main Session's Agent is executing; the row shows a spinner and running time |
+| 待审批 (waiting for approval) | A tool approval, question, or plan review is pending |
+| 失败 (failed) | The last operation ended with an error or a rejected step |
+| 空闲 (idle) | Nothing is executing |
+
+There is no 已完成 state: finishing is an **event**, not a state. A completed
+operation simply returns the Session to 空闲 and raises a reminder.
+
+## How a finish is detected / 完成如何判定
+
+One **operation** is one running interval of an Agent:
+
+```
+agent/status: running ──▶ agent/status: idle      = a finished operation
+```
+
+The Host half follows `agent/status`, `turn/start`, `turn/end`, `agent/error`,
+`approval/request`, and `user-questions/request` (registered with `prepend` so
+it observes every request and still delegates with `next()`):
+
+| Closed turn of the interval | Board state | Reminder |
+|---|---|---|
+| `completed` | 空闲 | 完成 |
+| `max-tokens` (reply cut off) | 空闲 · 输出达上限 (amber tag) | output-limit warning |
+| `running → idle`, last turn `error` or `blocked` | 失败 | 失败 |
+| `running → idle`, last turn `aborted` or `interrupted` | 空闲 (stopped, not a completion) | none |
+| approval or question pending | 待审批 (amber) | 待审批提醒 |
+| approval answered / question settled | back to 进行中 until the Agent goes idle | none |
+| no closed turn at all in that running interval | 空闲 | none |
+| `forked` | 空闲 | none |
+
+`turn/end: completed` alone does not raise a reminder: one running interval may
+hold several turns, so the notice fires when the Agent reports `idle`. If that
+`idle` arrives before its own `turn/end` was observed, the Host reads the last
+closed turn back from the Session log instead of guessing, so a real completion
+is never mistaken for 空闲.
+
+## Only main Sessions / 只看主会话
+
+The board, the badge, and every reminder ignore Sessions that a main Session
+created. A Session is treated as a child when any of these holds:
+
+- `origin` is `subagent` or `side`
+- it carries a `parentId` / `parentSession`
+- its `delegationDepth` is greater than 0
+
+The main Session that owns those children is tracked normally, so a task that
+delegates work still finishes once and reminds you once.
+
+The lifecycle deliberately does **not** use the shared unread-completion mark,
+which is hidden while you are looking at the Session and cleared as soon as you
+open it. The Host also seeds the last known outcome from each live Session's log
+at startup, without firing reminders for old results.
+
+## What you see / 界面
+
+![Recent view](docs/nearly.png)
+
+- **侧边栏 → 会话看板**: opens on **进行中** by default. Rows are grouped by
+  project. A running row shows a spinner and 已运行 Ns/Nm, a 待审批 row shows an
+  amber ring and the blocking detail, a failed row shows the error, and an idle row
+  shows its last finish time. Filter chips carry counts: 进行中 / 待审批 / 失败 /
+  最近 / 全部. Click anywhere on a row to open the Session; an unread row
+  (a shared reading mark or an unread failed result) shows a dot, and the
+  failed one also offers **标记已读**.
+- **Projects collapse**: each project heading is a toggle. 全部 opens
+  collapsed (its list is long and least urgent); 进行中, 待审批, 失败, and 最近
+  open expanded. A manual toggle wins for as long as that filter stays selected.
+- **Workspace-shaped tree**: projects are resolved from directory structure, not
+  from the leaf folder name, and Sessions inside a project are shown as a folder
+  tree the way the sidebar shows workspaces. A folder is absorbed into the
+  shallowest ancestor that is either a registered Workspace or itself holds
+  Sessions, so `lcti/part1` and `lcti/part2` group under `lcti` and
+  `豆包推广/packages/web` renders as `豆包推广 → packages → web`. Sessions that ran
+  at the project root list first, then its folders in urgency order; each folder
+  row shows its own Session count and folds with its own caret. A folder whose
+  parent holds no Sessions of its own (`C:/w/part4`) stays its own group, so
+  unrelated siblings never merge.
+- **Row actions**: the ⋯ button opens this panel's own menu — pin / unpin,
+  rename, mark read/unread, fork, copy Session id, archive. Each item calls the
+  same public Client service the sidebar uses (`uiWorkspace` for pin/archive/
+  fork, `uiSession.sessionStatus` for reading marks, the retained Session face
+  for rename), so results match while the menu itself stays owned by this page.
+  Rename opens a small dialog; the other items act immediately and report the
+  outcome in a notice, and a real failure is logged to the console as well.
+  Pinned Sessions show a pin marker and float to the top of their project.
+- **导航行计数**: Sessions 待审批 plus unread failed ones. Marking a failed row
+  read clears its count; the row keeps the 失败 state until its next run.
+- **顶部居中提醒卡片**: raised from the Host notice feed with project, title,
+  and blocking detail. Each card expires after 9 s on its own deadline; at most
+  3 stack. The first connection and Host restarts only establish a baseline.
+- Blank, subagent, side, and archived Sessions stay hidden, exactly as in the
+  sidebar.
+
+## Reminder settings / 提醒设置
+
+![Reminder settings](docs/setting.png)
+
+Click **提醒设置** at the top-right of the board. The form edits the Host row's
+config through the profile's config editor (`ctx.configEditor.edit`) and saves
+to your profile patch — no YAML editing needed:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `notifyCompleted` | `true` | Remind when an operation finishes. |
+| `notifyFailed` | `true` | Remind on failure, `blocked`, or output-limit stops. |
+| `notifyNeedsHuman` | `true` | Remind when tool approval or a user question is pending. |
+| `windowsToast` | `true` | Send a native Windows toast from the Host (Windows only). |
+| `sound` | `true` | Play a sound. A focused DSH page whose audio is unlocked plays its own two-note chime (rising for input needed, falling for failures); otherwise the Windows toast carries the system sound. |
+| `language` | `zh` | Wording of toasts, webhook text, and pending details: `zh` or `en`. |
+| `cooldownMs` | `1500` | Minimum gap (0–60000) for the same kind on one Session. |
+| `webhookKind` | `feishu` | `feishu` posts `{msg_type:'text',content:{text}}`; `json` posts the raw notice. |
+| `webhookUrl` | `''` | Any `http(s)` URL enables webhook push; empty disables it. |
+
+## Windows notifications / Windows 系统通知
+
+When `windowsToast` is on, the Host raises a native Windows toast through
+`node-notifier`, whose Windows backend is the bundled `snoretoast-x64.exe`
+helper (no PowerShell is involved, so antivirus "hidden PowerShell execution"
+rules never fire). Toasts use the AppID `com.deepseek.dsh`. Because the Host
+sends them, they appear even when the DSH window is minimized or another
+application has focus.
+
+No setup is needed: the toast image is DSH's logo shipped with the plugin
+(`assets/toast-icon.png`, PNG, 128 KB — within snoretoast's 200 KB limit).
+Without an explicit image snoretoast embeds its own baked-in bread logo
+(`%TEMP%\snoretoast\<version>\logo.png`), so the plugin always passes its own.
+To swap the icon, replace that file; a fresh install picks it up
+automatically. The application name in the notification center resolves
+through the AppID embedded in the Start Menu shortcut DSH installs.
+
+Requirements and limits:
+
+- The Host must be running on Windows; closing DSH stops reminders.
+- Windows Focus Assist / Do Not Disturb and notification settings for the app
+  can suppress toasts.
+- Sound plays once. Only a page that is visible, focused, and has had its audio
+  unlocked by a click or key press tells the Host `?chime=ready`; that page
+  plays the chime and the Windows toast is sent silent. In every other case —
+  no page, minimized window, unfocused window, a page not yet clicked after a
+  refresh, or audio blocked by the browser — the toast carries the system
+  notification sound instead. Turning `sound` off disables both. With
+  `windowsToast` off and no focused, audio-ready page, no sound is played.
+- In a plain browser the in-page chime may stay silent until you have clicked or
+  typed in the page once (browser autoplay policy).
+- The toast is informational: clicking it does not focus DSH or open the
+  Session; use the board or the in-page card's 打开会话 action.
+- `snoretoast-x64.exe` is unsigned; an antivirus may ask once about it on first
+  run — allow once and it is remembered. The dependency ships with the plugin
+  (`node-notifier` in `package.json`).
+
+## Webhook push / 外部推送
+
+Configure it from the settings form or preconfigure the Host row in your profile
+patch:
+
+```yaml
+- id: session-board
+  name: 'dsh-session-board'
+  config:
+    webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx'
+    webhookKind: feishu
+    language: zh
+```
+
+Webhook notices are fire-and-forget with a 5 s timeout; a failed delivery is
+logged and never disturbs the Session. `max-tokens` is reported as an
+output-limit warning rather than a failure. Host-side notices are
+operation-level: one notice per finished running interval.
+
+## Turning it off / 关闭
+
+Disable the bundle in **Plugins**. No Session state depends on it. Reading marks
+belong to `ui-session-status`, not to this plugin.
+
+## License
+
+MIT

@@ -1,0 +1,30 @@
+# Session board bundle: one Host row. The browser half follows the same package
+# name through package.json's `dsh.client` declaration.
+#
+# Every field below may also be changed from the board's "提醒设置" form; the
+# form saves through the profile's config editor into this row in
+# `~/.dsh/profiles/<profile>/cordis.patch.yml`.
+#   webhookUrl:      '' — empty disables the webhook; any http(s) URL enables it.
+#   webhookKind:     'feishu' | 'json' (default 'feishu').
+#   language:        'zh' | 'en' (default 'zh') — notice wording.
+#   notifyCompleted / notifyFailed / notifyNeedsHuman: true by default.
+#   cooldownMs:      1500 — per-Session, per-kind de-duplication window.
+#   recentHours:     6 — span of the board's 最近 view, in hours (1–168).
+#   windowsToast:    true — native Windows toast (needs DSH running on Windows).
+#   sound:           true — a focused, audio-ready DSH page plays the chime
+#                    and the Windows toast is silent; otherwise the Windows
+#                    toast plays the system sound.
+- insert:
+    - id: session-board
+      name: 'dsh-session-board'
+      config:
+        webhookUrl: ''
+        webhookKind: feishu
+        language: zh
+        notifyCompleted: true
+        notifyFailed: true
+        notifyNeedsHuman: true
+        cooldownMs: 1500
+        recentHours: 6
+        windowsToast: true
+        sound: true

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session board",
+    "description": "One board for every main Session across projects: 进行中 with a spinner and running time, 待审批, 失败, or 空闲. Adds a Session board panel to the sidebar that opens on running Sessions, groups them by project from the directory structure (Sessions in a subfolder stay with the project that contains it). Filter chips run 进行中 / 待审批 / 失败 / 最近 / 全部, with 全部 collapsed by default. Each row's ⋯ menu offers pin, rename, mark read/unread, fork, copy Session id, and archive through the same Client services the sidebar uses. Raises a reminder with project and title when a main Session finishes an operation, fails, or starts waiting for approval; reminders can also arrive as native Windows toast notifications with sound, and an optional webhook forwards them elsewhere. Reminder settings are available from the board itself. Sessions created by a main Session and blank or archived Sessions are not shown and never remind."
+  }
+}
