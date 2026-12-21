@@ -50,6 +50,19 @@ If you manage your profile's `cordis.patch.yml` directly, mount this directory
 as a local package there; a local-directory install is linked, so edits to the
 files take effect at the next profile recomposition.
 
+### Option 4: through the plugin market (Discover page)
+
+This repository ships a DSH plugin market format-1 index at `market/index.json`
+(git source, commit-pinned). Add it as an index source in DSH's
+**Plugins → Discover** or settings (optional; enable the **custom plugin
+indexes** experimental bundle first):
+
+```text
+git+https://github.com/caojianfei/dsh-session-board.git?path=market%2Findex.json
+```
+
+The plugin then appears in the Discover page for one-click installation.
+
 ### Requirements
 
 - DSH `^0.3.0-rc.4` (see `engines.dsh` in `package.json`).

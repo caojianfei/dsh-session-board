@@ -40,6 +40,18 @@ pnpm add @caojianfei/dsh-session-board
 如果你直接管理 profile 的 `cordis.patch.yml`，也可以手动把本目录作为本地包引入；
 本地目录安装会以链接方式挂载，之后对目录内文件的修改会在下一次 profile 重组时生效。
 
+### 方式四：通过插件市场索引（Discover 页）
+
+本仓库的 `market/index.json` 是一个 DSH 插件市场 format-1 索引（git 源、commit 固定）。
+在 DSH 的 **插件 → 发现（Discover）** 或设置里把这个索引源添加进去（可选，需要先启用
+**自定义插件索引** 实验性 bundle）：
+
+```text
+git+https://github.com/caojianfei/dsh-session-board.git?path=market%2Findex.json
+```
+
+之后就能在 Discover 页浏览并一键安装本插件。
+
 ### 环境要求
 
 - DSH 版本 `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`）。
