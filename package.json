@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-board",
-  "version": "1.5.0",
+  "version": "1.0.0",
   "description": "Cross-project session board for DeepSeek Harness: see which Session is running, blocked on you, or finished, and get reminded.",
   "type": "module",
   "icon": "./icon.svg",
