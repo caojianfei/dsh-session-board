@@ -1,6 +1,6 @@
-# dsh-session-board / 会话看板
+# @caojianfei/dsh-session-board / 会话看板
 
-**dsh-session-board** (Session board) is a plugin for the DeepSeek Harness (DSH).
+**@caojianfei/dsh-session-board** (Session board) is a plugin for the DeepSeek Harness (DSH).
 It solves one core problem: **when many Sessions run concurrently, you cannot
 tell which one is still working and which one is waiting for you.** The board
 collects every main Session across all projects into one sidebar panel, so at a
@@ -14,9 +14,22 @@ no more missed approvals. Chinese version: [README.zh-CN.md](README.zh-CN.md).
 
 ## Installation / 安装
 
-DSH plugins install as bundles. Two ways to install this plugin:
+DSH plugins install as bundles. Three ways to install this plugin:
 
-### Option 1: install from a local directory
+### Option 1: install from npm (recommended)
+
+On DSH's **Plugins** page, click **Add plugin** and enter the package name
+`@caojianfei/dsh-session-board`; or ask an agent to install it through the
+`plugin_manager` tool with `@caojianfei/dsh-session-board` as the target. npm
+installs come with version management and upgrades.
+
+You can also install it from the profile directory with the command line:
+
+```bash
+pnpm add @caojianfei/dsh-session-board
+```
+
+### Option 2: install from a local directory
 
 1. Clone this repository:
 
@@ -31,7 +44,7 @@ DSH plugins install as bundles. Two ways to install this plugin:
 3. Confirm the bundle row is enabled on the **Plugins** page; the Session board
    icon then appears in the sidebar.
 
-### Option 2: reference it from your profile config
+### Option 3: reference it from your profile config
 
 If you manage your profile's `cordis.patch.yml` directly, mount this directory
 as a local package there; a local-directory install is linked, so edits to the
@@ -207,7 +220,7 @@ patch:
 
 ```yaml
 - id: session-board
-  name: 'dsh-session-board'
+  name: '@caojianfei/dsh-session-board'
   config:
     webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx'
     webhookKind: feishu

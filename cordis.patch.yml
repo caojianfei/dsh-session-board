@@ -16,7 +16,7 @@
 #                    toast plays the system sound.
 - insert:
     - id: session-board
-      name: 'dsh-session-board'
+      name: '@caojianfei/dsh-session-board'
       config:
         webhookUrl: ''
         webhookKind: feishu

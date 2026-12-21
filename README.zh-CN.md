@@ -1,6 +1,6 @@
-# 会话看板
+# @caojianfei/dsh-session-board / 会话看板
 
-**dsh-session-board**（会话看板）是一个 DeepSeek Harness（DSH）插件，解决的核心问题是：**多会话并发时，你不知道哪个会话在跑、哪个在等你**。它把跨项目的所有主会话汇总到侧边栏的一块看板上，一眼看清每个会话是进行中、待审批还是失败；同时在一个操作完成、失败或需要你处理时及时提醒你——Windows 系统通知、页内提示卡片、提示音，甚至可以推送到飞书群机器人。你不用再逐个切换会话确认进度，也不会漏掉一个正等待审批的会话。
+**@caojianfei/dsh-session-board**（会话看板）是一个 DeepSeek Harness（DSH）插件，解决的核心问题是：**多会话并发时，你不知道哪个会话在跑、哪个在等你**。它把跨项目的所有主会话汇总到侧边栏的一块看板上，一眼看清每个会话是进行中、待审批还是失败；同时在一个操作完成、失败或需要你处理时及时提醒你——Windows 系统通知、页内提示卡片、提示音，甚至可以推送到飞书群机器人。你不用再逐个切换会话确认进度，也不会漏掉一个正等待审批的会话。
 
 ![进行中视图](docs/running.png)
 
@@ -8,9 +8,21 @@
 
 ## 安装
 
-DSH 的插件以 bundle 形式安装，本插件支持两种方式。
+DSH 的插件以 bundle 形式安装，本插件支持三种方式。
 
-### 方式一：从本地目录安装
+### 方式一：从 npm 安装（推荐）
+
+在 DSH 的**插件（Plugins）**页点击 **添加插件（Add plugin）**，输入包名
+`@caojianfei/dsh-session-board` 并确认；或让 Agent 通过 `plugin_manager` 工具
+以 `@caojianfei/dsh-session-board` 为目标安装。npm 安装自带版本管理与升级。
+
+也可以在 profile 目录用命令行安装：
+
+```bash
+pnpm add @caojianfei/dsh-session-board
+```
+
+### 方式二：从本地目录安装
 
 1. 克隆本仓库：
 
@@ -23,7 +35,7 @@ DSH 的插件以 bundle 形式安装，本插件支持两种方式。
    `node-notifier`，用于 Windows 系统通知）并注册 bundle。
 3. 安装完成后在 **插件** 页确认 bundle 行处于启用状态，侧边栏随即出现"会话看板"图标。
 
-### 方式二：在 profile 配置中引用
+### 方式三：在 profile 配置中引用
 
 如果你直接管理 profile 的 `cordis.patch.yml`，也可以手动把本目录作为本地包引入；
 本地目录安装会以链接方式挂载，之后对目录内文件的修改会在下一次 profile 重组时生效。
@@ -179,7 +191,7 @@ AppID `com.deepseek.dsh`。由于通知由 Host 发出，即使 DSH 窗口最小
 
 ```yaml
 - id: session-board
-  name: 'dsh-session-board'
+  name: '@caojianfei/dsh-session-board'
   config:
     webhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx'
     webhookKind: feishu

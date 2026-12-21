@@ -21,7 +21,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-session-board',
+  id: '@caojianfei/dsh-session-board',
   factory(require) {
     const React = require('react')
     /** Session-menu icons, the same faces the workspace sidebar's menu uses. */
