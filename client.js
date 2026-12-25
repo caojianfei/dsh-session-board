@@ -12,7 +12,7 @@
  *  - `sidebar.panellist.trailing` — a count (expanded) or dot (collapsed rail)
  *    of Sessions that want attention.
  *  - `main` (`key: session-board`) — the board (default filter: running) with
- *    an inline reminder-settings form.
+ *    the desktop-pet toggle in its header and an inline reminder-settings form.
  *  - `shell.overlay` — reminder cards raised from the Host notice feed, with a
  *    Web Audio chime when the system notification is not sounding.
  *
@@ -135,6 +135,26 @@ window.__ModuleLoader__.load({
       'settings.windowsToastUnavailable': '当前宿主不在 Windows 上，无法使用 Windows 系统通知。',
       'settings.sound': '提醒音效',
       'settings.soundNote': 'DSH 页面在前台且已点击或输入过时由页面播放提示音；否则由 Windows 系统通知播放系统提示音（需开启 Windows 系统通知）。',
+      'pet.label': '桌面宠物',
+      'pet.hint': '在桌面放一只布偶猫，同步进行中与待审批状态。开关即时生效并记忆；启停期间短暂锁定以防连点。',
+      'pet.on': '已开启',
+      'pet.off': '已关闭',
+      'pet.turningOn': '正在开启…',
+      'pet.turningOff': '正在关闭…',
+      'pet.unavailable': '仅 Windows 桌面版 DSH 可用',
+      'pet.unavailableShort': '仅桌面版可用',
+      'pet.readonly': '当前环境不支持在页面内修改',
+      'pet.readonlyShort': '只读模式',
+      'pet.disconnected': '提醒服务未连接，暂不可切换',
+      'pet.disconnectedShort': '服务未连接',
+      'pet.connecting': '正在连接提醒服务…',
+      'pet.connectingShort': '连接中…',
+      'pet.failedShort': '启动失败',
+      'pet.retry': '重试开启',
+      'pet.failedDetail': '布偶猫启动失败：{error}。开关已恢复关闭，可直接再次开启重试。',
+      'pet.timeoutDetail': '等待桌面宠物状态确认超时，页面会继续同步它的最新状态。',
+      'pet.saveFailed': '切换失败：{error}',
+      'pet.openFailed': '无法打开会话，请在宠物列表中重试。',
       'settings.webhook': 'Webhook 推送（可选）',
       'settings.webhookKind': '消息格式',
       'settings.webhookKindFeishu': '飞书自定义机器人',
@@ -246,6 +266,26 @@ window.__ModuleLoader__.load({
       'settings.windowsToastUnavailable': 'The Host is not on Windows, so Windows notifications are unavailable.',
       'settings.sound': 'Reminder sound',
       'settings.soundNote': 'When the DSH page is in front and has been clicked or typed in, it plays the chime; otherwise the Windows notification plays the system sound (with Windows notifications on).',
+      'pet.label': 'Desktop pet',
+      'pet.hint': 'Places a Ragdoll cat on your desktop mirroring running and waiting Sessions. Applies and persists immediately; locks briefly during startup/shutdown.',
+      'pet.on': 'On',
+      'pet.off': 'Off',
+      'pet.turningOn': 'Turning on…',
+      'pet.turningOff': 'Turning off…',
+      'pet.unavailable': 'Available only in DSH Desktop on Windows',
+      'pet.unavailableShort': 'Desktop only',
+      'pet.readonly': 'Cannot be changed from this page',
+      'pet.readonlyShort': 'Read-only',
+      'pet.disconnected': 'Reminder service offline',
+      'pet.disconnectedShort': 'Offline',
+      'pet.connecting': 'Connecting to reminder service…',
+      'pet.connectingShort': 'Connecting…',
+      'pet.failedShort': 'Failed to start',
+      'pet.retry': 'Retry',
+      'pet.failedDetail': 'The Ragdoll cat failed to start: {error}. The switch is back off — turn it on again to retry.',
+      'pet.timeoutDetail': 'Status confirmation timed out; the page keeps syncing with the desktop pet.',
+      'pet.saveFailed': 'Could not toggle: {error}',
+      'pet.openFailed': 'Could not open the Session. Please retry from the pet.',
       'settings.webhook': 'Webhook push (optional)',
       'settings.webhookKind': 'Message format',
       'settings.webhookKindFeishu': 'Feishu custom bot',
@@ -286,7 +326,8 @@ window.__ModuleLoader__.load({
     const STYLE = `
 .sb-root { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
 .sb-head { padding: 18px 24px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-.sb-headtop { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sb-headtop { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 12px; }
+.sb-headtop > div:first-child { min-width: 0; flex: 1 1 200px; }
 .sb-title { margin: 0; font-size: 16px; font-weight: 600; }
 .sb-sub { margin: 4px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .sb-summary { margin: 10px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); display: flex; flex-wrap: wrap; gap: 4px 10px; font-variant-numeric: tabular-nums; }
@@ -295,6 +336,39 @@ window.__ModuleLoader__.load({
 .sb-gear:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .sb-gear[aria-expanded="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
 .sb-gear:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.sb-headactions { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.sb-petwrap { position: relative; display: inline-flex; align-items: center; }
+.sb-petbar { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 10px; padding: 5px 10px; font-size: 12px; line-height: 18px; }
+.sb-petbar.sb-petbusy { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, var(--dsw-alias-bg-layer-1)); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }
+.sb-petbar.sb-petfailed { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent); }
+.sb-petinfo { display: inline-flex; align-items: center; gap: 5px; color: var(--dsw-alias-label-secondary); cursor: help; }
+.sb-petlabel { font-weight: 500; white-space: nowrap; }
+.sb-petstatus { box-sizing: border-box; width: 96px; justify-content: flex-start; font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; border-radius: 5px; padding: 1px 3px; }
+.sb-petstatus.sb-clickable { cursor: pointer; }
+.sb-petstatus.sb-clickable:hover { background: var(--dsw-alias-bg-layer-2); }
+.sb-petstatus.sb-clickable:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 0; }
+.sb-petstatus.sb-peton { color: var(--dsw-alias-state-success-primary); }
+.sb-petstatus.sb-petbusy { color: var(--dsw-alias-brand-primary); }
+.sb-petstatus.sb-peterr { color: var(--dsw-alias-state-error-primary); }
+.sb-petspin { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); border-top-color: var(--dsw-alias-brand-primary); animation: sb-spin 800ms linear infinite; flex: 0 0 auto; }
+.sb-petdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); flex: 0 0 auto; }
+.sb-switch { position: relative; flex: 0 0 auto; box-sizing: border-box; width: 32px; height: 18px; padding: 0; border-radius: 999px; corner-shape: round; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease; }
+.sb-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-label-secondary); transition: transform 150ms ease, background-color 150ms ease; }
+.sb-switch[aria-checked="true"] { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.sb-switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--dsw-alias-label-primary-foreground); }
+.sb-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.sb-switch[aria-disabled="true"], .sb-switch[aria-busy="true"] { cursor: not-allowed; opacity: .65; }
+.sb-switch.sb-pending::after { animation: sb-petthumb 1.2s ease-in-out infinite alternate; }
+@keyframes sb-petthumb { from { opacity: .75; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sb-switch, .sb-switch::after { transition: none; } .sb-petspin { animation-duration: 2.4s; } .sb-switch.sb-pending::after { animation: none; } }
+.sb-petmsg { margin: 8px 0 0; padding: 5px 10px 5px 12px; border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, var(--dsw-alias-bg-base)); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); font-size: 11px; line-height: 17px; color: var(--dsw-alias-state-error-primary); display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; }
+.sb-petmsg-acts { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.sb-petmsg-btn { appearance: none; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent); background: transparent; color: var(--dsw-alias-state-error-primary); border-radius: 5px; font: inherit; font-size: 11px; line-height: 17px; padding: 2px 10px; cursor: pointer; }
+.sb-petmsg-btn:hover { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.sb-petmsg-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.sb-petmsg-close { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font: inherit; font-size: 13px; line-height: 17px; min-width: 24px; min-height: 24px; padding: 2px 4px; border-radius: 4px; flex: 0 0 auto; }
+.sb-petmsg-close:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.sb-petmsg-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .sb-chiprow { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 24px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .sb-chip { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-secondary); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
 .sb-chip:hover { background: var(--dsw-alias-bg-layer-2); }
@@ -725,6 +799,7 @@ window.__ModuleLoader__.load({
       let listening = false
 
       const publish = (patch) => {
+        if (patch.state !== undefined && patch.state !== null) reconcilePetCtlFrom(patch.state)
         current = { ...current, ...patch }
         for (const listener of [...listeners]) {
           try { listener() } catch { /* a subscriber failure must not stop polling */ }
@@ -744,6 +819,9 @@ window.__ModuleLoader__.load({
           if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
           const data = await response.json()
           if (stopped) return
+          // Any pet-latch transition driven by fresh Host state must reconcile
+          // BEFORE publishing so the component render sees the settled latch.
+          reconcilePetCtlFrom(data)
           publish({ state: data, online: true, error: null })
         } catch (error) {
           if (stopped) return
@@ -772,17 +850,8 @@ window.__ModuleLoader__.load({
 
       function stop() {
         stopped = true
-        if (timer !== null) {
-          clearInterval(timer)
-          timer = null
-        }
-        if (listening) {
-          listening = false
-          try {
-            window.removeEventListener('focus', wake)
-            document.removeEventListener('visibilitychange', wake)
-          } catch { /* already detached */ }
-        }
+        stopBridgeTimers()
+        clearPetTimer()
       }
 
       async function saveSettings(patch) {
@@ -820,6 +889,107 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // Pet switch interaction state lives on the long-lived bridge (one per
+      // page), NOT inside the PetSwitch component. That makes the anti-race
+      // latch immune to React StrictMode double-mounts, tab switches away from
+      // the board while a POST is still in flight, and component unmounts.
+      const petCtl = { pending: null, localError: '', dismissedHostError: '', timer: null, seq: 0 }
+
+      const clearPetTimer = () => {
+        if (petCtl.timer !== null) { clearTimeout(petCtl.timer); petCtl.timer = null }
+      }
+      const armPetTimer = (delayMs) => {
+        clearPetTimer()
+        petCtl.timer = setTimeout(() => {
+          petCtl.timer = null
+          if (petCtl.pending === null) return
+          petCtl.pending = null
+          // Timeout copy must match reality: if the Host process itself is still
+          // busy starting/stopping the pet, the switch stays locked by Host
+          // status, so never promise "you can click now".
+          petCtl.localError = '__petTimeout__'
+          notifyPetCtl()
+        }, delayMs)
+      }
+      const notifyPetCtl = () => {
+        // Reuse the main bridge snapshot publication so every subscribed
+        // component (useBridge) re-renders with the latest pet switch state.
+        publish({})
+      }
+
+      function reconcilePetCtlFrom(state) {
+        const settings = state?.settings
+        const desired = settings?.desktopPet === true
+        const status = typeof settings?.desktopPetStatus === 'string'
+          ? settings.desktopPetStatus
+          : (desired ? 'starting' : 'off')
+        if (petCtl.pending !== null && petCtl.pending.accepted) {
+          const target = petCtl.pending.target
+          const done = (target && status === 'running' && desired)
+            || (!target && status === 'off' && !desired)
+          const failed = status === 'failed'
+          if (done || failed) {
+            petCtl.pending = null
+            clearPetTimer()
+          }
+        }
+      }
+
+      async function togglePetSwitch(target) {
+        if (petCtl.pending !== null) return { ok: false, busy: true }
+        clearPetTimer()
+        petCtl.localError = ''
+        petCtl.dismissedHostError = ''
+        const seq = ++petCtl.seq
+        petCtl.pending = { target: target === true, accepted: false, seq }
+        notifyPetCtl()
+        // Kick an immediate state refresh too so starting/stopping shows fast.
+        let result
+        try {
+          result = await saveSettings({ desktopPet: petCtl.pending.target })
+        } catch (error) {
+          result = { ok: false, error: String(error?.message ?? error) }
+        }
+        // Only mutate latch if this is still the current in-flight request.
+        if (petCtl.pending === null || petCtl.pending.seq !== seq) {
+          // Timed out or superseded: if the write actually succeeded in Host,
+          // poll so UI reflects truth immediately.
+          void refresh()
+          return result
+        }
+        if (result?.ok !== true) {
+          petCtl.pending = null
+          petCtl.localError = String(result?.error ?? 'unknown')
+          clearPetTimer()
+          void refresh()
+          notifyPetCtl()
+          return result
+        }
+        // Server acknowledged the write. In most cases `saveSettings` already
+        // published body.settings with status 'starting'/'stopping' — check
+        // whether the target is already reached before arming the safety timer.
+        petCtl.pending.accepted = true
+        reconcilePetCtlFrom(current.state)
+        if (petCtl.pending !== null) {
+          void refresh()
+          armPetTimer(25_000)
+          notifyPetCtl()
+        } else {
+          notifyPetCtl()
+        }
+        return result
+      }
+
+      function getPetSwitchState() {
+        return { pending: petCtl.pending, localError: petCtl.localError, dismissedHostError: petCtl.dismissedHostError }
+      }
+
+      function dismissPetError(currentHostError) {
+        petCtl.localError = ''
+        petCtl.dismissedHostError = currentHostError || ''
+        notifyPetCtl()
+      }
+
       return {
         getSnapshot: () => current,
         subscribe(listener) {
@@ -828,8 +998,25 @@ window.__ModuleLoader__.load({
         },
         refresh,
         saveSettings,
+        getPetSwitchState,
+        togglePetSwitch,
+        dismissPetError,
         start,
         stop,
+      }
+
+      function stopBridgeTimers() {
+        if (timer !== null) {
+          clearInterval(timer)
+          timer = null
+        }
+        if (listening) {
+          listening = false
+          try {
+            window.removeEventListener('focus', wake)
+            document.removeEventListener('visibilitychange', wake)
+          } catch { /* already detached */ }
+        }
       }
     }
 
@@ -1029,7 +1216,10 @@ window.__ModuleLoader__.load({
     /** Inline reminder-settings form, rendered inside the board page. */
     function SettingsForm(props) {
       const { settings, t, onSave, onClose } = props
-      const signature = JSON.stringify(settings)
+      // Only fields managed by this form reset its draft — pet toggles and pet
+      // lifecycle fields (desktopPet, desktopPetStatus, desktopPetError) must
+      // never wipe half-typed webhook URLs or cooldown values.
+      const signature = JSON.stringify(draftOf(settings))
       const [draft, setDraft] = useState(() => draftOf(settings))
       const [busy, setBusy] = useState(false)
       const [feedback, setFeedback] = useState(null)
@@ -1057,10 +1247,10 @@ window.__ModuleLoader__.load({
         const result = await onSave({
           notifyCompleted: draft.notifyCompleted === true,
           notifyFailed: draft.notifyFailed === true,
-          notifyNeedsHuman: draft.notifyNeedsHuman === true,
-          windowsToast: draft.windowsToast === true,
-          sound: draft.sound === true,
-          language: draft.language === 'en' ? 'en' : 'zh',
+        notifyNeedsHuman: draft.notifyNeedsHuman === true,
+        windowsToast: draft.windowsToast === true,
+        sound: draft.sound === true,
+        language: draft.language === 'en' ? 'en' : 'zh',
           webhookKind: draft.webhookKind === 'json' ? 'json' : 'feishu',
           webhookUrl: draft.webhookUrl.trim(),
           cooldownMs: cooldown,
@@ -1140,6 +1330,160 @@ window.__ModuleLoader__.load({
             feedback === null ? null : h('span', { className: feedback.ok ? 'sb-msg-ok' : 'sb-msg-err', role: 'status' }, feedback.text))))
     }
 
+    /**
+     * Pure view model for the header desktop-pet switch.
+     *
+     * The Host is authoritative for `settings.desktopPet` and
+     * `desktopPetStatus` ('off' | 'starting' | 'running' | 'stopping' | 'failed').
+     * While a user-requested toggle is unconfirmed (`pending`) — or the Host is
+     * mid-startup (`starting`) or mid-shutdown (`stopping`) — the switch is
+     * disabled so rapid clicks cannot spawn overlapping pets or race the
+     * profile write. Once settled, `checked` follows the Host's real state, so
+     * a failed write or a pet that crashed closes cleanly back to off.
+     */
+    function petSwitchView(input) {
+      const {
+        available = false,
+        editable = false,
+        online = true,
+        desired = false,
+        status = 'off',
+        pending = null,
+        lastError = '',
+        hostError = '',
+        dismissedHostError = '',
+        hostReady = true,
+        t,
+      } = input
+      // Before the first Host state payload arrives (`hostReady: false`), show a
+      // neutral "connecting" lock rather than claiming Windows pet is unavailable.
+      const disabledReason = !hostReady
+        ? t(online ? 'pet.connecting' : 'pet.disconnected')
+        : !available
+          ? t('pet.unavailable')
+          : !editable
+            ? t('pet.readonly')
+            : !online
+              ? t('pet.disconnected')
+              : ''
+      const disabledShort = !hostReady
+        ? t(online ? 'pet.connectingShort' : 'pet.disconnectedShort')
+        : !available
+          ? t('pet.unavailableShort')
+          : !editable
+            ? t('pet.readonlyShort')
+            : !online
+              ? t('pet.disconnectedShort')
+              : ''
+      // A failed pet means nothing is on the desktop right now, so the switch
+      // rests in OFF — clicking it turns the pet on (retrying startup).
+      const effectiveDesired = desired && status !== 'failed'
+      let busy = !hostReady || pending !== null || status === 'starting' || status === 'stopping'
+      let checked = effectiveDesired
+      let stateKey = checked ? 'pet.on' : 'pet.off'
+      let tone = checked ? 'on' : 'off'
+      if (status === 'stopping' || pending?.target === false) {
+        checked = false
+        stateKey = 'pet.turningOff'
+        busy = true
+        tone = 'busy'
+      } else if (status === 'starting' || pending?.target === true) {
+        checked = true
+        // One concise label for the entire startup transition — no text churn
+        // and no jumping layout between HTTP-in-flight and pet-booting phases.
+        stateKey = 'pet.turningOn'
+        busy = true
+        tone = 'busy'
+      }
+
+      let errorText = ''
+      if (lastError) {
+        errorText = lastError === '__petTimeout__'
+          ? t('pet.timeoutDetail')
+          : t('pet.saveFailed').split('{error}').join(lastError)
+      }
+      if (!errorText && !busy && status === 'failed' && hostError && hostError !== dismissedHostError) {
+        errorText = t('pet.failedDetail').split('{error}').join(hostError)
+      }
+      const statusLabel = disabledReason
+        ? disabledShort
+        : (!busy && status === 'failed' ? t('pet.failedShort') : t(stateKey))
+      return {
+        checked,
+        busy,
+        disabled: Boolean(disabledReason) || busy,
+        statusLabel,
+        statusTone: !disabledReason && !busy && status === 'failed' ? 'err' : tone,
+        disabledReason,
+        errorText,
+        failed: !disabledReason && !busy && status === 'failed',
+        hostError,
+        tone,
+      }
+    }
+
+    /**
+     * Header switch for the desktop pet. Lives on the board's main page (not
+     * inside 提醒设置), applies immediately, and guards every transition.
+     * Pure render: `view` and handlers come from the long-lived bridge, so
+     * mounting/unmounting this component (or React StrictMode double-invoke)
+     * can never strand an in-flight latch.
+     */
+    function PetSwitch(props) {
+      const { view, t, onToggle, onStatusClick } = props
+      const clickableLabel = !view.disabled
+
+      const reason = view.errorText !== ''
+        ? view.errorText
+        : (view.disabledReason !== '' ? view.disabledReason : t('pet.hint'))
+      const barClass = view.failed ? 'sb-petbar sb-petfailed' : (view.busy ? 'sb-petbar sb-petbusy' : 'sb-petbar')
+      const statusClass = view.statusTone === 'on' ? 'sb-petstatus sb-peton' : (view.statusTone === 'busy' ? 'sb-petstatus sb-petbusy' : (view.statusTone === 'err' ? 'sb-petstatus sb-peterr' : 'sb-petstatus'))
+      const statusClickClass = `${statusClass}${clickableLabel ? ' sb-clickable' : ''}`
+      return h('div', { className: 'sb-petwrap' },
+        h('div', { className: barClass, title: reason },
+          h('span', {
+            className: 'sb-petinfo',
+            'aria-label': `${t('pet.label')}: ${reason}`,
+            style: view.disabledReason ? { opacity: 0.65, cursor: 'not-allowed' } : undefined,
+          },
+            t('pet.label'),
+            h('span', { 'aria-hidden': true, style: { fontSize: '11px', opacity: 0.8 } }, 'ⓘ')),
+          h('span', {
+            className: statusClickClass,
+            role: clickableLabel ? 'button' : 'status',
+            tabIndex: clickableLabel ? 0 : undefined,
+            'aria-disabled': clickableLabel ? undefined : 'true',
+            'aria-label': clickableLabel ? `${t('pet.label')}: ${view.statusLabel}` : undefined,
+            title: clickableLabel ? (view.failed ? t('pet.retry') : view.statusLabel) : undefined,
+            onClick: clickableLabel ? onStatusClick : undefined,
+            onKeyDown: clickableLabel
+              ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault?.(); onStatusClick?.() }
+              }
+              : undefined,
+          },
+            h('span', { role: 'status', 'aria-live': 'polite', style: { display: 'inline-flex', alignItems: 'center' } },
+              view.busy
+                ? h('span', { className: 'sb-petspin', 'aria-hidden': true, style: { marginRight: '4px' } })
+                : (view.checked && !view.failed ? h('span', { className: 'sb-petdot', 'aria-hidden': true, style: { marginRight: '5px' } }) : null),
+              view.statusLabel)),
+          h('button', {
+            type: 'button',
+            role: 'switch',
+            className: `sb-switch${view.busy ? ' sb-pending' : ''}`,
+            'aria-checked': view.checked,
+            'aria-busy': view.busy ? 'true' : 'false',
+            'aria-label': t('pet.label'),
+            'aria-disabled': view.disabled ? 'true' : 'false',
+            'aria-describedby': 'sb-pet-switch-desc',
+            // `aria-disabled` instead of native `disabled` keeps keyboard focus
+            // and hover tooltips reachable during the busy lock; onToggle
+            // enforces the guard in the bridge.
+            onClick: () => { if (!view.disabled) onToggle() },
+          })),
+          h('span', { id: 'sb-pet-switch-desc', className: 'sb-sr' }, reason))
+    }
+
     /** The board page in the main column. */
     function SessionBoardPanel(props) {
       const { useSessions, useSessionStatus, useWorkspaces, openSession, markRead, actions, bridge, t } = props
@@ -1211,6 +1555,29 @@ window.__ModuleLoader__.load({
       const save = async (next) => {
         if (bridge?.saveSettings === undefined) return { ok: false, error: 'bridge unavailable' }
         return await bridge.saveSettings(next)
+      }
+      const petSettings = settings ?? null
+      const petCtlState = typeof bridge?.getPetSwitchState === 'function'
+        ? bridge.getPetSwitchState()
+        : { pending: null, localError: '', dismissedHostError: '' }
+      const petDesired = petSettings?.desktopPet === true
+      const petView = petSwitchView({
+        available: petSettings?.desktopPetAvailable === true,
+        editable: petSettings?.editable === true,
+        online: host.online !== false,
+        desired: petDesired,
+        status: typeof petSettings?.desktopPetStatus === 'string' ? petSettings.desktopPetStatus : (petDesired ? 'starting' : 'off'),
+        pending: petCtlState.pending,
+        lastError: petCtlState.localError,
+        hostError: typeof petSettings?.desktopPetError === 'string' ? petSettings.desktopPetError : '',
+        dismissedHostError: petCtlState.dismissedHostError,
+        hostReady: petSettings !== null && typeof petSettings === 'object',
+        t,
+      })
+      const requestPetToggle = (target) => {
+        if (petView.disabled) return
+        const nextTarget = typeof target === 'boolean' ? target : (petView.failed ? true : !petView.checked)
+        if (typeof bridge?.togglePetSwitch === 'function') void bridge.togglePetSwitch(nextTarget)
       }
       // 全部 holds the long, least urgent list, so it starts folded.
       const defaultCollapsed = filter === 'all'
@@ -1356,16 +1723,36 @@ window.__ModuleLoader__.load({
             h('div', null,
               h('h1', { className: 'sb-title' }, t('title')),
               h('p', { className: 'sb-sub' }, t('subtitle'))),
-            h('button', {
-              type: 'button',
-              className: 'sb-gear',
-              'aria-expanded': showSettings,
-              onClick: () => { setShowSettings(open => !open) },
-            }, t('settings.open'))),
+            h('div', { className: 'sb-headactions' },
+              h(PetSwitch, {
+                view: petView,
+                t,
+                onToggle: () => requestPetToggle(),
+                onStatusClick: () => requestPetToggle(),
+              }),
+              h('button', {
+                type: 'button',
+                className: 'sb-gear',
+                'aria-expanded': showSettings,
+                onClick: () => { setShowSettings(open => !open) },
+              }, t('settings.open')))),
           h('p', { className: 'sb-summary' }, summary),
           host.online === false
             ? h('p', { className: 'sb-offline', role: 'status' }, host.state === null ? t('status.offline') : t('status.stale'))
-            : null),
+            : null,
+          petView.errorText === '' ? null : h('div', { className: 'sb-petmsg', role: 'alert' },
+            h('span', null, petView.errorText),
+            h('div', { className: 'sb-petmsg-acts' },
+              petView.failed
+                ? h('button', {
+                  type: 'button', className: 'sb-petmsg-btn',
+                  onClick: () => requestPetToggle(true),
+                }, t('pet.retry'))
+                : null,
+              h('button', {
+                type: 'button', className: 'sb-petmsg-close', 'aria-label': t('settings.close'),
+                onClick: () => { bridge?.dismissPetError?.(petView.hostError) },
+              }, '×')))),
         showSettings
           ? (settings === undefined
             ? h('div', { className: 'sb-settings' }, h('p', { className: 'sb-note' }, t('settings.disconnected')))
@@ -1868,6 +2255,36 @@ window.__ModuleLoader__.load({
         bridge.start()
         return () => { bridge.stop() }
       }, 'session-board: Host state polling')
+      ctx.effect(() => {
+        // A navigation intent remains pending until its result is posted. A
+        // page reload therefore retries rather than losing the user's click.
+        const settled = new Set()
+        return bridge.subscribe(() => {
+          const snapshot = bridge.getSnapshot().state
+          if (snapshot === null || snapshot === undefined) return
+          const request = snapshot.openRequest
+          const id = typeof request?.requestId === 'string' ? request.requestId : ''
+          if (id === '' || settled.has(id) || typeof request.sessionId !== 'string' || request.sessionId === '') return
+          settled.add(id)
+          if (settled.size > 100) settled.delete(settled.values().next().value)
+          const acknowledge = (ok, error) => {
+            void fetch('session-board/open-result', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ requestId: id, ok, error }),
+            }).catch(() => {})
+          }
+          void Promise.resolve()
+            .then(() => ctx.uiWorkspace.openSession(request.sessionId))
+            .then(() => { acknowledge(true, '') })
+            .catch((error) => {
+              const message = error instanceof Error ? error.message : String(error)
+              try { console.warn('session-board: desktop pet navigation failed', error) } catch { /* no console */ }
+              acknowledge(false, message || t('pet.openFailed'))
+            })
+        })
+      }, 'session-board: desktop pet navigation')
       ctx.effect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {}
         const onGesture = () => { unlockAudio() }

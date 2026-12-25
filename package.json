@@ -17,6 +17,21 @@
     "locale/*.json",
     "icon.svg",
     "assets/toast-icon.png",
+    "pet/pet.ps1",
+    "pet/native.ps1",
+    "pet/interaction.ps1",
+    "pet/animation.ps1",
+    "pet/layout.ps1",
+    "pet/strings.ps1",
+    "pet/strings.json",
+    "pet/board_theme.ps1",
+    "pet/board_ui.ps1",
+    "pet/board_content.ps1",
+    "pet/cat.xaml",
+    "pet/bubble.xaml",
+    "pet/board.xaml",
+    "pet/frames/*.png",
+    "pet/hit-masks/*.png",
     "docs/*.png",
     "README.md",
     "README.zh-CN.md"
@@ -55,6 +70,7 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1",
     "node-notifier": "^12.1.0"
   }
 }

@@ -1,0 +1,5 @@
+{"type":"state","language":"zh","sessions":[{"id":"live-a","title":"重构星图导航，给每条航线加上坐标与名称","project":"demo / session-board / pet","status":"running","detail":"","startedAt":1797924940000}]}
+{"type":"wait","seconds":4.5}
+{"type":"state","language":"zh","sessions":[{"id":"live-a","title":"重构星图导航，给每条航线加上坐标与名称","project":"demo / session-board / pet","status":"running","detail":"","startedAt":1797924940000},{"id":"live-b","title":"发布前检查更新日志与兼容性清单","project":"studio / release","status":"waiting","detail":"需要你批准：应用文件修改（tools/checks.ps1）","startedAt":1797924900000}]}
+{"type":"wait","seconds":150}
+{"type":"quit"}

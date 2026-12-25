@@ -16,7 +16,8 @@
  *  - a small JSON state feed for the browser half (`GET  /session-board/state`)
  *  - optional Windows toast notifications with the system sound (even when the
  *    DSH window is not in the foreground), raised through node-notifier's
- *    bundled snoretoast helper so no PowerShell is involved
+ *    bundled snoretoast helper under DeepSeek Harness's own AppUserModelID so
+ *    both the header name and header icon belong to DSH, never SnoreToast
  *  - an optional webhook (Feishu custom bot or raw JSON)
  *  - editable settings persisted through the profile's config editor
  *    (`POST /session-board/settings`)
@@ -27,9 +28,12 @@
  */
 
 import { basename, dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { spawn } from 'node:child_process'
+import net from 'node:net'
 import notifier from 'node-notifier'
+import z from '@deepseek-ai/schemastery'
 
 /** Coalesced defaults; every field may be omitted from the row's `config`. */
 const DEFAULTS = {
@@ -44,12 +48,22 @@ const DEFAULTS = {
   sound: true,
   /** Span of the browser's 最近 view, in hours (1–168). */
   recentHours: 6,
+  /** Desktop pet: a small always-on-top floating window (Windows Desktop). */
+  desktopPet: false,
 }
 
 const MAX_NOTICES = 50
 /** Cap notice strings before they reach command lines and webhooks. */
 const MAX_TITLE = 200
 const MAX_DETAIL = 500
+/**
+ * AppUserModelID registered for DeepSeek Harness Desktop (its Start Menu shortcut
+ * carries this id, and HKCU\Software\Classes\AppUserModelId\com.deepseek.dsh
+ * holds DisplayName="DeepSeek Harness" plus the DSH icon). Passing it as
+ * node-notifier's `appName` becomes snoretoast's `-appID`, which also stops
+ * snoretoast from falling back to its own `Snore.DesktopToasts.*` identity.
+ */
+const WINDOWS_TOAST_APP_ID = 'com.deepseek.dsh'
 /** Directory of this plugin's own files; the toast icon ships here. */
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 /**
@@ -59,6 +73,26 @@ const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
  * or host-path lookup involved.
  */
 const TOAST_ICON = join(PLUGIN_DIR, 'assets', 'toast-icon.png')
+
+/**
+ * `desktopPet` is volatile so toggling it persists through configEditor.edit
+ * without remounting this plugin (no session-board reload and no pet restart
+ * when unrelated settings are saved through a volatile-aware path). Cordis
+ * passes volatile fields as `{ get() }` references inside the resolved config.
+ */
+export const Config = z.object({
+  webhookUrl: z.string().default(DEFAULTS.webhookUrl),
+  webhookKind: z.union(['feishu', 'json']).default(DEFAULTS.webhookKind),
+  language: z.union(['zh', 'en']).default(DEFAULTS.language),
+  notifyCompleted: z.boolean().default(DEFAULTS.notifyCompleted),
+  notifyFailed: z.boolean().default(DEFAULTS.notifyFailed),
+  notifyNeedsHuman: z.boolean().default(DEFAULTS.notifyNeedsHuman),
+  cooldownMs: z.number().default(DEFAULTS.cooldownMs),
+  windowsToast: z.boolean().default(DEFAULTS.windowsToast),
+  sound: z.boolean().default(DEFAULTS.sound),
+  recentHours: z.number().default(DEFAULTS.recentHours),
+  desktopPet: z.boolean().default(DEFAULTS.desktopPet).volatile(),
+})
 
 const LABELS = {
   zh: {
@@ -156,7 +190,7 @@ function validateSettingsPatch(input) {
     if (input.language !== 'zh' && input.language !== 'en') throw new Error('language must be "zh" or "en"')
     next.language = input.language
   }
-  for (const flag of ['notifyCompleted', 'notifyFailed', 'notifyNeedsHuman', 'windowsToast', 'sound']) {
+  for (const flag of ['notifyCompleted', 'notifyFailed', 'notifyNeedsHuman', 'windowsToast', 'sound', 'desktopPet']) {
     if (flag in input) {
       if (typeof input[flag] !== 'boolean') throw new Error(`${flag} must be a boolean`)
       next[flag] = input[flag]
@@ -179,15 +213,43 @@ function validateSettingsPatch(input) {
   return next
 }
 
-/** Host plugin body. */
-export function apply(ctx, config) {
-  const cfg = { ...DEFAULTS, ...(config !== null && typeof config === 'object' ? config : {}) }
+/** Host plugin body. The optional third argument is a test-only seam. */
+export function apply(ctx, config, deps = {}) {
+  const spawnChild = deps.spawn ?? spawn
+  const netModule = deps.net ?? net
+  const petNotifier = deps.notifier ?? notifier
+  const petRestartDelayMs = Number.isFinite(deps.petRestartDelayMs) ? deps.petRestartDelayMs : 2000
+  const petReadyTimeoutMs = Number.isFinite(deps.petReadyTimeoutMs) ? deps.petReadyTimeoutMs : 15_000
+  const platform = deps.platform ?? process.platform
+  const petAvailableFn = deps.petAvailable ?? (() => platform === 'win32' && process.env.ELECTRON_RUN_AS_NODE === '1')
+  const rawCfg = config !== null && typeof config === 'object' ? config : {}
+  const cfg = { ...DEFAULTS, ...rawCfg }
+  // Volatile fields are wrapped by schemastery in `{ get() }` references so
+  // in-place updates (loader/volatile-update) are visible without a remount.
+  const petConfigRef = cfg.desktopPet !== null && typeof cfg.desktopPet === 'object' && typeof cfg.desktopPet.get === 'function'
+    ? cfg.desktopPet
+    : null
+  let petFlagLocal = petConfigRef !== null ? petConfigRef.get() === true : cfg.desktopPet === true
+  let petOverrideActive = false
+  Object.defineProperty(cfg, 'desktopPet', {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      if (petConfigRef !== null && !petOverrideActive) return petConfigRef.get() === true
+      return petFlagLocal
+    },
+    set: (value) => {
+      petOverrideActive = true
+      petFlagLocal = value === true
+    },
+  })
   const bootId = randomUUID()
   const records = new Map()
   const notices = []
   const lastNotified = new Map()
   let noticeSeq = 0
   let disposed = false
+  let settingsQueue = Promise.resolve()
   /** Last time a page asked for state; a watching page plays the chime itself. */
   let lastClientPollAt = 0
 
@@ -316,7 +378,7 @@ export function apply(ctx, config) {
   }
 
   const deliverWindowsToast = (notice) => {
-    if (process.platform !== 'win32') return
+    if (platform !== 'win32') return
     try {
       // A focused page with unlocked audio polls with `?chime=ready` and plays
       // its own chime, so the toast stays silent while that page is sounding.
@@ -327,18 +389,27 @@ export function apply(ctx, config) {
       const label = labels()[notice.kind] ?? labels().completed
       const sub = [notice.title, notice.project].filter(Boolean).join(' · ')
       const lines = [label, sub, typeof notice.detail === 'string' ? notice.detail : ''].filter(Boolean)
-      notifier.notify({
+      petNotifier.notify({
         title: lines[0] ?? label,
         message: lines.slice(1).join('\n') || label,
-        // Without an icon snoretoast embeds its own bread logo; pass the DSH
-        // logo that ships with the plugin.
+        // `appName` maps to snoretoast's -appID. Without it snoretoast uses its
+        // own AppUserModelID (`Snore.DesktopToasts.*`), making the toast header
+        // show "SnoreToast" and the bread icon. Point it at DeepSeek Harness's
+        // registered AppUserModelID so the header name and header icon belong
+        // to DSH.
+        appName: WINDOWS_TOAST_APP_ID,
+        // Without an icon snoretoast embeds its own bread logo in the body; pass
+        // the DSH logo that ships with the plugin.
         icon: TOAST_ICON,
         sound,
         // Returning without waiting keeps delivery fire-and-forget; errors
         // surface through the callback below.
         wait: false,
       }, (error) => {
-        if (error !== null && error !== undefined) {
+        // Exit code 3 is snoretoast's normal EVENT_TIMEOUT exit once the banner
+        // disappears from screen (node-notifier maps it to 'timeout' too). It is
+        // not a delivery failure — the toast already appeared and timed out.
+        if (error !== null && error !== undefined && error?.code !== 3) {
           warn(`session-board: Windows toast failed: ${String(error)}`)
         }
       })
@@ -433,6 +504,7 @@ export function apply(ctx, config) {
       rec.status = 'failed'
       rec.detail = error || ''
       addNotice('failed', rec, rec.detail)
+      schedulePetPush()
       return
     }
     if (kind === null || kind === 'aborted' || kind === 'interrupted' || kind === 'forked') {
@@ -440,6 +512,7 @@ export function apply(ctx, config) {
       // was forked mid-turn: the interval produced no result worth reporting.
       rec.status = 'idle'
       rec.detail = ''
+      schedulePetPush()
       return
     }
     // A finished operation returns to idle: the board only distinguishes
@@ -448,9 +521,11 @@ export function apply(ctx, config) {
     rec.detail = ''
     if (kind === 'max-tokens') {
       addNotice('truncated', rec, labels().limit)
+      schedulePetPush()
       return
     }
     addNotice('completed', rec, '')
+    schedulePetPush()
   }
 
   const handleStatus = (payload) => {
@@ -470,6 +545,7 @@ export function apply(ctx, config) {
         rec.title = titleOf(session)
       }
       rec.updatedAt = Date.now()
+      schedulePetPush()
       return
     }
     if (status === 'idle') {
@@ -491,6 +567,7 @@ export function apply(ctx, config) {
         rec.title = titleOf(session)
         rec.updatedAt = Date.now()
       }
+      schedulePetPush()
       return
     }
     if (event.type === 'turn/end') {
@@ -507,10 +584,12 @@ export function apply(ctx, config) {
         if (agent === undefined || agent.status === 'idle') finalize(rec)
       }, 400)
       timer.unref?.()
+      schedulePetPush()
       return
     }
     if (event.type === 'session/title') {
       if (typeof event.data?.title === 'string') rec.title = event.data.title
+      schedulePetPush()
     }
   }
 
@@ -533,6 +612,7 @@ export function apply(ctx, config) {
     rec.detail = detail
     rec.updatedAt = Date.now()
     addNotice('needsHuman', rec, detail, kind)
+    schedulePetPush()
     return token
   }
 
@@ -545,6 +625,7 @@ export function apply(ctx, config) {
       rec.detail = first?.detail ?? ''
       rec.status = 'waiting'
       rec.updatedAt = Date.now()
+      schedulePetPush()
       return
     }
     rec.detail = ''
@@ -556,6 +637,7 @@ export function apply(ctx, config) {
       return
     }
     rec.status = 'running'
+    schedulePetPush()
   }
 
   const trackPending = (session, kind, detail) => {
@@ -567,6 +649,514 @@ export function apply(ctx, config) {
       warn(`session-board: tracking pending interaction failed: ${String(error)}`)
     }
     return token
+  }
+
+  // ---------------------------------------------------------- desktop pet
+
+  /**
+   * Latest navigation intent raised by the desktop pet. It stays pending until
+   * a browser page acknowledges the result, so a slow/new page cannot lose it
+   * merely by establishing its polling baseline.
+   */
+  let openSeq = 0
+  let openRequest = null
+
+  const requestOpen = (sessionId, petRequestId) => {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') return
+    // Echo the pet's own requestId so openResult routes back to the click
+    // that raised it; a stale pending request is simply replaced.
+    const id = typeof petRequestId === 'string' && petRequestId !== '' ? petRequestId.slice(0, 64) : String(++openSeq)
+    openRequest = { seq: ++openSeq, requestId: id, sessionId: sessionId.slice(0, 128), status: 'pending' }
+    return id
+  }
+
+  const acceptOpenResult = (requestId, ok, error) => {
+    if (openRequest?.requestId !== requestId) return false
+    petSend({ type: 'openResult', requestId, ok, error: ok ? '' : String(error ?? '') })
+    openRequest = null
+    return true
+  }
+
+  /**
+   * The pet is a WPF window owned by a PowerShell child, talking over a
+   * loopback TCP socket. WPF is part of Windows' .NET Framework, so no extra
+   * runtime is needed. Only this process pair can use the channel.
+   */
+  // `pet.child` stays non-null until its process actually exits, and
+  // `pet.stopping` marks a child that is draining its WPF windows after a
+  // `shutdown` request. Keeping both prevents two overlapping PowerShell pets
+  // (and lets a rapid off→on toggle start the next pet only after the previous
+  // one has really exited).
+  const pet = {
+    child: null,
+    socket: undefined,
+    server: null,
+    token: null,
+    ready: false,
+    stopping: false,
+    stopPromise: null,
+    onExit: null,
+    forceKillTimer: null,
+    restarts: 0,
+    restartTimer: null,
+    readyTimer: null,
+    disableInFlight: false,
+    startingPromise: null,
+  }
+  let petPushTimer = null
+  let petStatus = cfg.desktopPet === true ? 'starting' : 'off'
+  let petError = null
+
+  // The DSH Desktop Host runs as Electron in Node mode: ELECTRON_RUN_AS_NODE
+  // is set and process.versions.electron is undefined there, so that marker —
+  // not versions.electron — identifies "Desktop on Windows" for the pet.
+  const petAvailable = petAvailableFn
+  const desiredPet = () => !disposed && cfg.desktopPet === true && petAvailable()
+
+  /** The pet shows exactly what the board calls 进行中 / 待审批. */
+  const petSessions = () => {
+    const rows = []
+    for (const rec of records.values()) {
+      if (rec.internal) continue
+      if (rec.status !== 'running' && rec.status !== 'waiting') continue
+      rows.push({
+        id: rec.id,
+        title: String(rec.title || titleOf(rec.session)).slice(0, MAX_TITLE),
+        project: String(projectOf(rec.session)).slice(0, MAX_TITLE),
+        status: rec.status,
+        detail: String(rec.detail || '').slice(0, MAX_DETAIL),
+        startedAt: rec.startedAt,
+        updatedAt: rec.updatedAt,
+      })
+    }
+    rows.sort((left, right) => (left.status === right.status
+      ? right.updatedAt - left.updatedAt
+      : left.status === 'waiting' ? -1 : 1))
+    return rows.slice(0, 30)
+  }
+
+  const petSendRaw = (writer, message) => {
+    if (writer === undefined || writer.destroyed) return
+    try {
+      writer.write(`${JSON.stringify(message)}\n`)
+    } catch {
+      // A broken socket is handled by its close listener.
+    }
+  }
+
+  const petSend = (message) => {
+    if (pet.child === null || pet.stopping) return
+    petSendRaw(pet.socket, message)
+  }
+
+  const pushPetState = () => {
+    if (pet.child === null || pet.stopping || !pet.ready) return
+    petSend({
+      type: 'state',
+      now: Date.now(),
+      language: cfg.language === 'en' ? 'en' : 'zh',
+      sessions: petSessions(),
+    })
+  }
+
+  /** Coalesce a burst of lifecycle events into one snapshot. */
+  const schedulePetPush = () => {
+    if (pet.child === null || pet.stopping || !pet.ready || petPushTimer !== null) return
+    petPushTimer = setTimeout(() => {
+      petPushTimer = null
+      pushPetState()
+    }, 200)
+    petPushTimer.unref?.()
+  }
+
+  const clearPetTimer = (key) => {
+    const timer = key === 'pushTimer' ? petPushTimer : pet[key]
+    if (timer !== null && timer !== undefined) {
+      clearTimeout(timer)
+      if (key === 'pushTimer') petPushTimer = null
+      else pet[key] = null
+    }
+  }
+
+  const closePetServer = (server) => {
+    if (server === null || server === undefined) return
+    try { server.close() } catch { /* already closed */ }
+  }
+
+  /**
+   * Politely stop the current child (it saves its position and closes its WPF
+   * windows on `shutdown`), then resolve only once that child has exited.
+   * Force-kills after 1.5 s if the child is unresponsive.
+   */
+  const beginStopPet = () => {
+    clearPetTimer('restartTimer')
+    clearPetTimer('readyTimer')
+    clearPetTimer('pushTimer')
+    const child = pet.child
+    if (child === null) {
+      const server = pet.server
+      pet.server = null
+      pet.socket = undefined
+      pet.ready = false
+      pet.stopping = false
+      closePetServer(server)
+      return Promise.resolve()
+    }
+    if (pet.stopPromise !== null) return pet.stopPromise
+    pet.stopping = true
+    pet.ready = false
+    if (petStatus !== 'failed') petStatus = 'stopping'
+    let resolveDone
+    const done = new Promise((resolve) => { resolveDone = resolve })
+    pet.stopPromise = done
+    pet.onExit = resolveDone
+    const forceFinish = () => {
+      if (pet.child !== child) return
+      // Process did not emit `exit` in time: forget it and treat it as gone.
+      try { child.kill() } catch { /* already gone */ }
+      child.removeAllListeners('exit')
+      childExited(child, null)
+    }
+    pet.forceKillTimer = setTimeout(() => {
+      pet.forceKillTimer = null
+      try { child.kill() } catch { /* already gone */ }
+      const fallback = setTimeout(forceFinish, 1000)
+      fallback.unref?.()
+    }, 1500)
+    pet.forceKillTimer.unref?.()
+    // Ask politely: pet.ps1's 100 ms drain timer handles `shutdown` on its UI
+    // thread, persists the cat's position, and closes all owned windows.
+    petSendRaw(pet.socket, { type: 'shutdown' })
+    return done
+  }
+
+  /**
+   * Single exit path for a pet child (natural exit, shutdown exit, or
+   * force-kill fallback). `code` is null for the fallback (no exit event).
+   */
+  const childExited = (child, code) => {
+    clearPetTimer('readyTimer')
+    clearPetTimer('forceKillTimer')
+    const server = pet.server
+    const wasStopping = pet.stopping
+    const resolveExit = pet.onExit
+    pet.onExit = null
+    if (pet.child === child) {
+      pet.child = null
+      pet.ready = false
+      pet.stopping = false
+      pet.stopPromise = null
+      pet.socket = undefined
+      pet.server = null
+      pet.token = null
+      closePetServer(server)
+    } else {
+      closePetServer(null)
+      resolveExit?.()
+      return
+    }
+    resolveExit?.()
+
+    if (disposed || !desiredPet()) {
+      if (petStatus !== 'failed') petStatus = 'off'
+      reconcilePet()
+      return
+    }
+    if (petStatus === 'failed') {
+      // A startup failure already recorded its reason; do not crash-loop.
+      return
+    }
+    if (wasStopping) {
+      // Intentional stop that was superseded by a newer "turn on" request:
+      // restart immediately (we only reached here after the old child exited).
+      pet.restarts = 0
+      petStatus = 'starting'
+      void startPet()
+      return
+    }
+    if (pet.restarts >= 5) {
+      failPet('the desktop pet kept crashing; turn it off and on to retry')
+      return
+    }
+    pet.restarts += 1
+    petStatus = 'starting'
+    pet.restartTimer = setTimeout(() => {
+      pet.restartTimer = null
+      if (!disposed && desiredPet() && pet.child === null) void startPet()
+    }, petRestartDelayMs)
+    pet.restartTimer.unref?.()
+  }
+
+  const failPet = (message) => {
+    petStatus = 'failed'
+    petError = String(message).slice(0, MAX_DETAIL)
+    warn(`session-board: desktop pet failed: ${petError}`)
+    void beginStopPet()
+  }
+
+  const handlePetMessage = (line, source) => {
+    // Ignore messages from a retired generation (e.g. an old process draining
+    // its last stdout lines while a replacement is starting).
+    if (source && (source.child !== pet.child || source.server !== pet.server)) return
+    let message
+    try {
+      message = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (message?.type === 'open') {
+      requestOpen(message.sessionId, message.requestId)
+      return
+    }
+    if (message?.type === 'ready') {
+      if (pet.child !== null && !pet.stopping && !disposed && desiredPet()) {
+        petStatus = 'running'
+        petError = null
+        pet.ready = true
+        pet.restarts = 0
+        clearPetTimer('readyTimer')
+        pushPetState()
+      } else if (pet.child !== null) {
+        petSendRaw(pet.socket, { type: 'shutdown' })
+      }
+      return
+    }
+    if (message?.type === 'disable') {
+      // The pet's close button is the same setting as the board's switch, so
+      // it persists through the config editor like every other change.
+      if (pet.disableInFlight || cfg.desktopPet !== true) return
+      pet.disableInFlight = true
+      // Reflect "closing" on the board switch immediately rather than waiting
+      // for config persistence + the next poll tick.
+      if (petStatus !== 'failed') petStatus = 'stopping'
+      void saveSettings({ desktopPet: false }).then(
+        () => {
+          pet.disableInFlight = false
+          petSend({ type: 'disableResult', ok: true })
+          reconcilePet()
+        },
+        (error) => {
+          pet.disableInFlight = false
+          warn(`session-board: disabling the pet failed: ${String(error)}`)
+          if (pet.child !== null && !pet.stopping && petStatus !== 'failed') petStatus = pet.ready ? 'running' : 'starting'
+          petSend({ type: 'disableResult', ok: false, error: String(error?.message ?? error) })
+        },
+      )
+    }
+  }
+
+  const startPet = async () => {
+    if (pet.child !== null || disposed || !desiredPet()) return
+    // Two reconcile paths (e.g. the volatile-update event fired by
+    // configEditor.edit and the follow-up inside saveSettings) can both run
+    // while `await listen()` is still pending and `pet.child` is still null.
+    // Only one start attempt may be in flight at a time.
+    if (pet.startingPromise !== null) return pet.startingPromise
+    const attempt = startPetOnce()
+    pet.startingPromise = attempt
+    try {
+      await attempt
+    } finally {
+      if (pet.startingPromise === attempt) pet.startingPromise = null
+    }
+  }
+
+  const startPetOnce = async () => {
+    if (pet.child !== null || disposed || !desiredPet()) return
+    clearPetTimer('restartTimer')
+    pet.stopping = false
+    petStatus = 'starting'
+    petError = null
+    // A one-time loopback listener: the pet connects with a random token. The
+    // console host of powershell.exe reads stdin concurrently with the pet's
+    // own reader, so stdio cannot carry the message channel reliably.
+    const token = randomBytes(24).toString('base64url')
+    let accepted = false
+    const server = netModule.createServer((socket) => {
+      if (accepted || pet.server !== server || pet.stopping || disposed) { socket.destroy(); return }
+      pet.socket = socket
+      let authBuffer = ''
+      let authenticated = false
+      let buffer = ''
+      const authenticate = () => {
+        if (authenticated) return
+        if (pet.server !== server || pet.stopping || disposed || !desiredPet()) {
+          try { socket.destroy() } catch { /* already gone */ }
+          return
+        }
+        accepted = true
+        authenticated = true
+        // Keep `petStatus = 'starting'` until pet.ps1 explicitly sends `ready`
+        // (after its WPF window is shown). Connecting the socket only means
+        // PowerShell started, not that the desktop window is on screen yet.
+        socket.setNoDelay(true)
+        socket.on('data', (chunk) => {
+          buffer += chunk.toString('utf8')
+          if (buffer.length > 256 * 1024) { socket.destroy(); return }
+          let index = buffer.indexOf('\n')
+          while (index >= 0) {
+            const line = buffer.slice(0, index).trim()
+            buffer = buffer.slice(index + 1)
+            if (line !== '') {
+              try { handlePetMessage(line, { child: pet.child, server }) } catch (error) { warn(`session-board: pet message failed: ${String(error)}`) }
+            }
+            index = buffer.indexOf('\n')
+          }
+        })
+        socket.on('close', () => {
+          if (pet.socket === socket) pet.socket = undefined
+          try { socket.destroy() } catch { /* already gone */ }
+          if (pet.server === server && pet.child !== null) {
+            try { pet.child.kill() } catch { /* already gone */ }
+          }
+        })
+      }
+      const onAuthData = (chunk) => {
+        authBuffer += chunk.toString('utf8')
+        if (authBuffer.length > 4096 && !authBuffer.includes('\n')) {
+          warn('session-board: desktop pet sent an oversized auth line')
+          socket.destroy()
+          return
+        }
+        const newline = authBuffer.indexOf('\n')
+        if (newline < 0) return
+        const firstLine = authBuffer.slice(0, newline).trim()
+        const rest = authBuffer.slice(newline + 1)
+        socket.off('data', onAuthData)
+        if (firstLine !== token) {
+          warn('session-board: desktop pet sent an invalid token')
+          socket.destroy()
+          return
+        }
+        authenticate()
+        if (rest !== '' && socket.listeners('data').length > 0) socket.emit('data', Buffer.from(rest, 'utf8'))
+      }
+      socket.on('data', onAuthData)
+      socket.on('error', (error) => { warn(`session-board: pet socket error: ${String(error)}`) })
+    })
+    pet.server = server
+    pet.token = token
+    let listenPort = 0
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (error) => { server.off('listening', onListening); reject(error) }
+        const onListening = () => { server.off('error', onError); resolve() }
+        server.once('error', onError)
+        server.once('listening', onListening)
+        server.listen(0, '127.0.0.1')
+      })
+      listenPort = server.address()?.port ?? 0
+      if (listenPort === 0) throw new Error('the loopback listener failed to start')
+    } catch (error) {
+      if (pet.server === server) pet.server = null
+      closePetServer(server)
+      failPet(String(error))
+      return
+    }
+    server.on('error', (error) => { warn(`session-board: pet listener error: ${String(error)}`) })
+    // While awaiting the listener, the switch may have been flipped off (or the
+    // plugin disposed). Do not spawn a pet nobody wants anymore.
+    if (disposed || !desiredPet() || pet.server !== server) {
+      if (pet.server === server) pet.server = null
+      closePetServer(server)
+      if (!disposed && pet.child === null && petStatus !== 'failed') petStatus = desiredPet() ? 'starting' : 'off'
+      reconcilePet()
+      return
+    }
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    env.DSH_SESSION_BOARD_PET = '1'
+    let child
+    try {
+      child = spawnChild('powershell.exe', [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+        '-File', join(PLUGIN_DIR, 'pet', 'pet.ps1'),
+        '-Port', String(listenPort),
+        '-Token', token,
+      ], {
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+    } catch (error) {
+      if (pet.server === server) pet.server = null
+      closePetServer(server)
+      failPet(String(error))
+      return
+    }
+    pet.child = child
+    pet.ready = false
+    pet.stopping = false
+    const gen = { child, server }
+    pet.readyTimer = setTimeout(() => {
+      pet.readyTimer = null
+      if (pet.child === child && !pet.stopping && petStatus === 'starting') failPet('the desktop pet did not become ready within 15 seconds')
+    }, petReadyTimeoutMs)
+    pet.readyTimer.unref?.()
+    let buffer = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk
+      let index = buffer.indexOf('\n')
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        if (line !== '') {
+          try { handlePetMessage(line, gen) } catch (error) { warn(`session-board: pet message failed: ${String(error)}`) }
+        }
+        index = buffer.indexOf('\n')
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk) => {
+      const text = String(chunk).trim()
+      if (text !== '') warn(`session-board: pet: ${text.slice(-500)}`)
+    })
+    child.on('error', (error) => {
+      warn(`session-board: desktop pet error: ${String(error)}`)
+      if (pet.child === child && !pet.stopping) failPet(String(error))
+    })
+    child.on('exit', (code) => { childExited(child, code) })
+  }
+
+  /** Reconcile the pet process with the current configuration. */
+  let queuedPetStartAfterStop = false
+  const reconcilePet = () => {
+    if (disposed) return
+    if (desiredPet()) {
+      // A failed pet stays stopped until saveSettings / a real volatile flag
+      // change explicitly requests `desktopPet: true` again.
+      if (petStatus === 'failed') return
+      if (pet.child === null) {
+        if (pet.restartTimer !== null || pet.startingPromise !== null) return
+        void startPet()
+      } else if (pet.stopping && !queuedPetStartAfterStop) {
+        // Off→on flip while the old pet is still closing: start the next one
+        // strictly after the old process has exited.
+        queuedPetStartAfterStop = true
+        pet.stopPromise?.then(() => {
+          queuedPetStartAfterStop = false
+          if (!disposed && desiredPet() && pet.child === null && petStatus !== 'failed') {
+            petStatus = 'starting'
+            reconcilePet()
+          }
+        })
+      }
+    } else {
+      queuedPetStartAfterStop = false
+      if (pet.child === null && pet.restartTimer === null) {
+        // Only idle when we are not still mid-listen() for a start request that
+        // may itself still turn into an immediate desired=true afterwards.
+        if (pet.startingPromise === null) {
+          pet.stopping = false
+          if (petStatus !== 'failed') petStatus = 'off'
+        }
+        return
+      }
+      void beginStopPet().then(() => {
+        if (!desiredPet() && !disposed && pet.child === null && petStatus !== 'failed') petStatus = 'off'
+      })
+    }
   }
 
   // -------------------------------------------------------------- seeding
@@ -637,6 +1227,7 @@ export function apply(ctx, config) {
   }
 
   seed()
+  reconcilePet()
 
   // ------------------------------------------------------------- listeners
 
@@ -673,7 +1264,10 @@ export function apply(ctx, config) {
   }), 'session-board: agent errors')
 
   ctx.effect(() => ctx.on('session/disposed', (session) => {
-    if (session !== undefined) records.delete(String(session.id))
+    if (session !== undefined) {
+      records.delete(String(session.id))
+      schedulePetPush()
+    }
   }), 'session-board: session disposal')
 
   // `prepend` puts this observer ahead of the forwarding listener so it sees
@@ -740,7 +1334,10 @@ export function apply(ctx, config) {
 
   ctx.effect(() => () => {
     disposed = true
-  }, 'session-board: disposal guard')
+    // Await the pet's clean exit so a plugin reload never races a lingering
+    // WPF window against its replacement.
+    return beginStopPet()
+  }, 'session-board: desktop pet disposal')
 
   // ---------------------------------------------------------------- state
 
@@ -755,8 +1352,12 @@ export function apply(ctx, config) {
     recentHours: Number.isFinite(cfg.recentHours) && cfg.recentHours >= 1 ? cfg.recentHours : DEFAULTS.recentHours,
     windowsToast: cfg.windowsToast !== false,
     sound: cfg.sound !== false,
-    osToastAvailable: process.platform === 'win32',
-    platform: process.platform,
+    desktopPet: cfg.desktopPet === true,
+    desktopPetAvailable: petAvailable(),
+    desktopPetStatus: petStatus,
+    desktopPetError: petError,
+    osToastAvailable: platform === 'win32',
+    platform,
     editable: ctx.get('configEditor') !== undefined && ctx.fiber?.entry !== undefined,
   })
 
@@ -779,6 +1380,9 @@ export function apply(ctx, config) {
       noticeSeq,
       notices: notices.slice(-MAX_NOTICES),
       sessions,
+      openRequest,
+      desktopPetStatus: petStatus,
+      desktopPetError: petError,
       settings: publicSettings(),
     }
   }
@@ -788,10 +1392,66 @@ export function apply(ctx, config) {
     const editor = ctx.get('configEditor')
     const entry = ctx.fiber?.entry
     if (editor === undefined || entry === undefined) throw new Error('settings cannot be saved in this profile')
-    await editor.edit(entry, (current) => ({ ...DEFAULTS, ...(current ?? {}), ...next }))
-    Object.assign(cfg, next)
-    return publicSettings()
+    // Serialize concurrent saves (e.g. rapid switch flips or pet-close racing a
+    // settings form save) so configEditor.edit never runs re-entrantly on the
+    // same entry.
+    const run = settingsQueue.then(async () => {
+      try {
+        await editor.edit(entry, (current) => ({ ...DEFAULTS, ...(current ?? {}), ...next }))
+      } catch (error) {
+        // Even if reconciliation failed, reflect the running config and keep
+        // the pet process aligned with it rather than leaving a zombie.
+        petOverrideActive = false
+        reconcilePet()
+        throw error
+      }
+      // Apply non-volatile values locally as well (their effect updates ride
+      // on `cfg`, and Cordis remounts for non-volatile changes anyway).
+      Object.assign(cfg, next)
+      if ('desktopPet' in next) {
+        cfg.desktopPet = next.desktopPet
+        // Always release the optimistic override here: while this queued write
+        // was awaiting its turn in settingsQueue, a newer `loader/volatile-update`
+        // (from another writer) may already have landed a different value in
+        // `petConfigRef`. `petConfigRef.get()` is the live truth in that case.
+        petOverrideActive = false
+        if (next.desktopPet === true) {
+          // Explicit "turn on / retry" also clears a previous failure even if
+          // the persisted flag was already true (e.g. after a crash or startup
+          // timeout). If the old child is still tearing down (failPet stops
+          // asynchronously), mark status 'stopping' so reconcilePet queues the
+          // fresh pet strictly after the old process exits.
+          petError = null
+          if (pet.child === null) {
+            if (petStatus === 'failed') petStatus = 'off'
+          } else if (petStatus === 'failed' || pet.stopping) {
+            void beginStopPet()
+            if (petStatus === 'failed') petStatus = 'stopping'
+          }
+        }
+      }
+      reconcilePet()
+      return { settings: publicSettings() }
+    })
+    settingsQueue = run.then(() => undefined, () => undefined)
+    return (await run).settings
   }
+
+  // Keep `cfg.desktopPet` aligned with a volatile update committed through
+  // another path (settings page, hand-edited profile patch, etc.).
+  let lastVolatilePetFlag = petConfigRef !== null ? petConfigRef.get() === true : cfg.desktopPet === true
+  ctx.effect(() => ctx.on('loader/volatile-update', () => {
+    if (disposed) return
+    if (petConfigRef === null) return
+    const now = petConfigRef.get() === true
+    // Ignore stale volatile-update callbacks belonging to an earlier write in
+    // our own queue when a newer value is already in petConfigRef — reading
+    // petConfigRef.get() gives the latest committed value either way.
+    const changed = now !== lastVolatilePetFlag
+    lastVolatilePetFlag = now
+    petOverrideActive = false
+    if (changed) reconcilePet()
+  }), 'session-board: volatile desktopPet sync')
 
   // --------------------------------------------------------------- routes
 
@@ -838,6 +1498,33 @@ export function apply(ctx, config) {
     webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact',
       auth: 'required',
+      path: '/session-board/open-result',
+      handler: async (req, res, peer) => {
+        if (!OWNER_ONLY(peer)) {
+          sendJson(res, 403, { error: 'owner access required' })
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'method not allowed' })
+          return
+        }
+        try {
+          const body = await readJsonBody(req)
+          if (typeof body?.requestId !== 'string' || body.requestId === '' || typeof body.ok !== 'boolean') {
+            sendJson(res, 400, { ok: false, error: 'requestId and boolean ok are required' })
+            return
+          }
+          acceptOpenResult(body.requestId, body.ok, body.error)
+          sendJson(res, 200, { ok: true })
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: String(error?.message ?? error) })
+        }
+      },
+    }), 'session-board: POST /session-board/open-result')
+
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      auth: 'required',
       path: '/session-board/settings',
       handler: async (req, res, peer) => {
         if (!OWNER_ONLY(peer)) {
@@ -861,4 +1548,4 @@ export function apply(ctx, config) {
 }
 
 /** Pure helpers exposed for the bundle's own checks; not part of the plugin API. */
-export const __internals = { DEFAULTS, validateSettingsPatch }
+export const __internals = { DEFAULTS, validateSettingsPatch, WINDOWS_TOAST_APP_ID, TOAST_ICON, Config }

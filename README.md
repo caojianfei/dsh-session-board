@@ -184,10 +184,72 @@ to your profile patch — no YAML editing needed:
 | `notifyNeedsHuman` | `true` | Remind when tool approval or a user question is pending. |
 | `windowsToast` | `true` | Send a native Windows toast from the Host (Windows only). |
 | `sound` | `true` | Play a sound. A focused DSH page whose audio is unlocked plays its own two-note chime (rising for input needed, falling for failures); otherwise the Windows toast carries the system sound. |
+| `desktopPet` | `false` | Enable the always-on-top desktop pet for DSH Desktop on Windows (**toggle lives on the board's top-right header, not in this form**, and applies immediately). |
 | `language` | `zh` | Wording of toasts, webhook text, and pending details: `zh` or `en`. |
 | `cooldownMs` | `1500` | Minimum gap (0–60000) for the same kind on one Session. |
 | `webhookKind` | `feishu` | `feishu` posts `{msg_type:'text',content:{text}}`; `json` posts the raw notice. |
 | `webhookUrl` | `''` | Any `http(s)` URL enables webhook push; empty disables it. |
+
+## Desktop pet / 桌面宠物
+
+Enable **桌面宠物 / Desktop pet** with the switch at the top-right of the **session board
+home page** (no need to open reminder settings) to place an original
+Ragdoll cat on the Windows desktop. At **88×88 DIP** with anti-aliased 2× supersampled
+frames, it is compact, draggable, always on top, and never occupies the taskbar. Its
+real state follows **waiting > running > idle**:
+
+| Actual state | What the Ragdoll cat does |
+|---|---|
+| Work is running and nothing waits for you | **Side-view** Ragdoll on a lilac floor cushion at a small desk: clean profile face with one sapphire eye whose pupil is vector-locked onto the screen, both front legs reaching from the shoulders onto visible keycaps (left paw on far-left keys, right paw on near-right keys — strictly alternating, never overlapping). Struck keys sink and glow mint, and **each tap writes code onto the display with finished lines scrolling up**, alongside a `</>` bubble. It types briskly for ~2.6 s (~75% of the loop), then pauses ~0.85 s to think: paws rest on the keys, head tilts down looking at the work with half-closed lids, code holds still while the cursor blinks, and the bubble switches in place to `...`. Edge tuck shows the cat's face on both screen borders. |
+| Any Session awaits approval or an answer, even if work is also running | Faces you with both front paws resting neatly on the ground (no waving), breathing and blinking gently under a bright amber `!` badge. |
+| No running or waiting Session | Curls into a round ball wrapped in its fluffy tail, eyes closed, breathing slowly with floating lilac Zzz. Failed or output-limit records alone do not wake it. |
+
+- **Single-click follows state: cheer when idle, speech bubble when busy or waiting.**
+  Clicking while idle hops the cat with hearts for ~0.9 s. Clicking while work is
+  running (or waiting for approval) never starts cheer; it pops a short random speech
+  bubble (~2.4 s, never repeating the previous line twice in a row, e.g. "忙着呢~" /
+  "Busy coding!", or "等你拍板呢！" / "Need your OK!") and never toggles the board.
+  Dragging never triggers single-click effects. Hovering over the cat does not pop up
+  any status card or reminder.
+- **Double-click or right-click for the compact board.** Double-clicking the cat within the
+  OS double-click interval toggles the board without firing the first click's single-click
+  effect (or use its right-click menu). It toggles a slim card (**286 DIP** default width, up to **320 DIP**
+  tall) with waiting rows first, amber blocking detail, and live elapsed time on running
+  rows. Clicking a row opens the Session in DSH. **×**, **Esc**, or right-click on the
+  board hides it; **Turn off pet** at the bottom saves the setting and closes the pet.
+- **Right-click menu & edge tuck.** Right-clicking the cat offers `Open/Hide session board`,
+  `Tuck against screen edge`, and `Hide and turn off pet`. Edge tuck slides the cat to its
+  nearest left/right screen border leaving ~36 DIP peeking out; hovering slides it fully
+  out and leaving for 1.1 s tucks it back. Dragging it away exits tuck mode. Turning off
+  has a 4-second local fallback so a broken bridge never leaves a stuck window.
+- **Edges and mixed displays.** The board prefers right, then left, below and above, flips
+  away from edges/taskbars and aligns its pointer to the cat. Physical-pixel anchoring
+  handles negative-coordinate monitors and 100%–200% per-monitor scaling.
+- **Dragging, accessibility and motion settings.** Drag by visible pixels; position is
+  saved in `pet-window.json` and clamped into a usable work area on restore. Assistive
+  technology can invoke the cat button (triggers cheer). Windows animation-off keeps
+  distinct static postures and badges.
+- Approvals and answers stay in DSH; the pet never grants authority. Off by default and
+  Windows Desktop only. Runtime uses Windows WPF and built-in PowerShell 5.1 (no browser,
+  Electron or Python needed). Artwork under `pet/tools/cat_art.py` is an optional
+  authoring script; the pet reads only bundled PNGs.
+- The header switch persists through a `.volatile()` config field, so toggling it
+  **never remounts the board plugin or interrupts page state**. Because starting and
+  stopping the WPF process takes a moment, the switch guards every transition:
+  after a click it enters `正在开启… / 正在关闭…` and **locks itself against rapid
+  clicks** (keeping keyboard focus and tooltips available), unlocking only once the pet window has
+  truly reported ready or the old process has truly exited. Flipping back on during
+  shutdown starts the new pet strictly after the old process exits, so two pets never
+  overlap. On startup timeout or a rejected config write the switch falls back to off
+  and shows the reason so you can click to retry. Crashes are retried with a 2 s delay,
+  stopping after five consecutive failures.
+
+Checks: `node --test pet/tests/layout.test.mjs pet/tests/release.test.mjs tests/switch-and-toast.test.mjs` (with dependencies installed); run the
+PowerShell 5.1 scripts `pet/tests/animation.tests.ps1`, `interaction.tests.ps1` and `layout.tests.ps1` (generate
+the shared cases with `node pet/tools/layout_cases.mjs` first). `preview_board.ps1`
+renders the actual views offline for design review. `contract_preview.py` and
+`drive_pet.py` use temporary loopback tokens and isolated temporary data directories,
+never the DSH profile or your saved pet position.
 
 ## Windows notifications / Windows 系统通知
 
@@ -198,13 +260,19 @@ rules never fire). Toasts use the AppID `com.deepseek.dsh`. Because the Host
 sends them, they appear even when the DSH window is minimized or another
 application has focus.
 
+`com.deepseek.dsh` is passed as node-notifier's `appName` (snoretoast's `-appID`),
+so the toast's top banner reads **DeepSeek Harness** with the DSH icon rather than
+`SnoreToast` with the bread icon.
+
 No setup is needed: the toast image is DSH's logo shipped with the plugin
 (`assets/toast-icon.png`, PNG, 128 KB — within snoretoast's 200 KB limit).
 Without an explicit image snoretoast embeds its own baked-in bread logo
 (`%TEMP%\snoretoast\<version>\logo.png`), so the plugin always passes its own.
 To swap the icon, replace that file; a fresh install picks it up
-automatically. The application name in the notification center resolves
-through the AppID embedded in the Start Menu shortcut DSH installs.
+automatically. The top banner's application name and icon resolve through the
+AppID `com.deepseek.dsh` registered by DSH Desktop (under
+`HKCU\Software\Classes\AppUserModelId\com.deepseek.dsh` and its Start Menu
+shortcut).
 
 Requirements and limits:
 
@@ -220,8 +288,16 @@ Requirements and limits:
   `windowsToast` off and no focused, audio-ready page, no sound is played.
 - In a plain browser the in-page chime may stay silent until you have clicked or
   typed in the page once (browser autoplay policy).
-- The toast is informational: clicking it does not focus DSH or open the
-  Session; use the board or the in-page card's 打开会话 action.
+- The toast itself is informational: clicking the banner is handled by Windows
+  through DSH's Start Menu shortcut (normally bringing DSH to front), not by
+  opening a specific Session. Use the board or the in-page card's 打开会话 action
+  to jump to a Session.
+- Windows Settings → System → Notifications now lists a separate
+  `DeepSeek Harness` entry. Earlier per-app toggles for `SnoreToast` do not carry
+  over — allow notifications for `DeepSeek Harness` in Windows Settings if
+  banners are suppressed. Notifications raised before this fix keep their old
+  `SnoreToast` label in Action Center until you clear them manually; every new
+  toast uses `DeepSeek Harness`.
 - `snoretoast-x64.exe` is unsigned; an antivirus may ask once about it on first
   run — allow once and it is remembered. The dependency ships with the plugin
   (`node-notifier` in `package.json`).
