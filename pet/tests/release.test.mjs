@@ -33,6 +33,7 @@ const strings = JSON.parse(fs.readFileSync('pet/strings.json', 'utf8'));
 assert.deepEqual(Object.keys(strings.zh).sort(), Object.keys(strings.en).sort());
 assert.deepEqual(Object.keys(strings.zh.States).sort(), ['cheer', 'coding', 'sleeping', 'waiting']);
 for (const loc of Object.values(strings)) {
+  assert.ok(Array.isArray(loc.BubbleIdle) && loc.BubbleIdle.length >= 5, 'idle sleep-talk bubble lines exist');
   assert.ok(Array.isArray(loc.BubbleBusy) && loc.BubbleBusy.length >= 5, 'busy bubble lines exist');
   assert.ok(Array.isArray(loc.BubbleWaiting) && loc.BubbleWaiting.length >= 5, 'waiting bubble lines exist');
 }

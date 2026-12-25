@@ -67,7 +67,7 @@ if ($source -match 'SuppressClick\s*=' -or $nativeSource -match 'out int x, out 
     throw 'obsolete field by-ref cursor / click suppression path returned'
 }
 
-# Double-click disambiguation: two quick non-drag taps toggle the board; isolated taps only cheer.
+# Double-click disambiguation: two quick non-drag taps toggle the board; isolated taps only pop a bubble.
 if (Test-PetDoubleClick $null 500) { throw 'first tap has no previous timestamp so cannot be double click' }
 if (-not (Test-PetDoubleClick 100 340 500)) { throw '240ms gap must count as double click' }
 if (Test-PetDoubleClick 100 650 500) { throw '550ms gap is a separate single tap' }
@@ -83,8 +83,8 @@ if ((Get-PetNearestEdge @{ x = 1800; y = 400; w = 88; h = 88 } @{ x = 0; y = 0; 
 if ([regex]::Matches($source, '(?m)^function Invoke-WhaleTapCore \{').Count -ne 1) { throw 'Invoke-WhaleTapCore must have exactly one definition' }
 if ([regex]::Matches($source, '(?m)^function Invoke-WhaleTap \{').Count -ne 1) { throw 'Invoke-WhaleTap must have exactly one definition' }
 foreach ($m in [regex]::Matches($source, '(?ms)^function Invoke-WhaleTapCore \{.*?(?=\r?\n\})')) {
-    if ($m.Value -match 'Show-PetBoard|Close-PetBoard') {
-        throw 'single-click cheer must never open or close the session board'
+    if ($m.Value -match 'Show-PetBoard|Close-PetBoard|Start-PetCheer') {
+        throw 'single-click action must never open/close the session board or start cheer'
     }
 }
 if ($source -notmatch 'function Show-PetContextMenu') { throw 'right-click context menu missing' }
@@ -101,8 +101,11 @@ if ($source -notmatch 'function Update-PetTuckState') { throw 'edge-tuck hover s
 # Single-tap effect must be deferred until double-click window elapses; bubble action never cheers or toggles board.
 if ($source -match 'Invoke-WhaleTap\s*\r?\n\s*\}\s*else') { throw 'obsolete immediate single-tap branch returned' }
 foreach ($m in [regex]::Matches($source, '(?ms)^function Invoke-WhaleSingleClickAction \{.*?(?=\r?\n\})')) {
-    if ($m.Value -notmatch 'Show-PetBubble') { throw 'busy/waiting single click must show a bubble' }
-    if ($m.Value -match 'Show-PetBoard|Close-PetBoard') { throw 'single-click action must never open or close the board' }
+    if ($m.Value -notmatch 'Show-PetBubble' -or $m.Value -notmatch 'Get-PetTapKind') { throw 'single click must show a state-specific bubble' }
+    if ($m.Value -match 'Show-PetBoard|Close-PetBoard|Start-PetCheer') { throw 'single-click action must never open/close the board or start cheer' }
+}
+foreach ($m in [regex]::Matches($source, '(?ms)^function Show-PetBubbleCore \{.*?(?=\r?\n\})')) {
+    if ($m.Value -notmatch 'BubbleIdle') { throw 'idle bubble must use the BubbleIdle copy pool' }
 }
 if ($source -notmatch 'Register-PetTap') { throw 'tap coalescing helper missing' }
 foreach ($m in [regex]::Matches($source, '(?ms)^function Finish-WhaleDrag \{.*?(?=\r?\n\})')) {

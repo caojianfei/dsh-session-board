@@ -204,13 +204,15 @@ real state follows **waiting > running > idle**:
 | Any Session awaits approval or an answer, even if work is also running | Faces you with both front paws resting neatly on the ground (no waving), breathing and blinking gently under a bright amber `!` badge. |
 | No running or waiting Session | Curls into a round ball wrapped in its fluffy tail, eyes closed, breathing slowly with floating lilac Zzz. Failed or output-limit records alone do not wake it. |
 
-- **Single-click follows state: cheer when idle, speech bubble when busy or waiting.**
-  Clicking while idle hops the cat with hearts for ~0.9 s. Clicking while work is
-  running (or waiting for approval) never starts cheer; it pops a short random speech
-  bubble (~2.4 s, never repeating the previous line twice in a row, e.g. "忙着呢~" /
-  "Busy coding!", or "等你拍板呢！" / "Need your OK!") and never toggles the board.
-  Dragging never triggers single-click effects. Hovering over the cat does not pop up
-  any status card or reminder.
+- **Single-click always pops a speech bubble, never switches state.**
+  Clicking while idle pops a cute, goofy sleep-talk bubble (in a lilac theme, e.g.
+  "Zzz…别戳，正在梦里抓蝴蝶…" / "Zzz… don't poke, catching butterflies…") without
+  starting cheer. Clicking while work is running (or waiting for approval) also pops
+  a short random bubble ("忙着呢~" / "Busy coding!", or "等你拍板呢！" / "Need your OK!").
+  Bubbles last ~2.4 s and never repeat the previous line twice in a row, never enter
+  cheer or interrupt the current animation, and never toggle the board. Dragging never
+  triggers single-click effects. Hovering over the cat does not pop up any status card
+  or reminder.
 - **Double-click or right-click for the compact board.** Double-clicking the cat within the
   OS double-click interval toggles the board without firing the first click's single-click
   effect (or use its right-click menu). It toggles a slim card (**286 DIP** default width, up to **320 DIP**
@@ -227,7 +229,7 @@ real state follows **waiting > running > idle**:
   handles negative-coordinate monitors and 100%–200% per-monitor scaling.
 - **Dragging, accessibility and motion settings.** Drag by visible pixels; position is
   saved in `pet-window.json` and clamped into a usable work area on restore. Assistive
-  technology can invoke the cat button (triggers cheer). Windows animation-off keeps
+  technology can invoke the cat button (pops the matching speech bubble). Windows animation-off keeps
   distinct static postures and badges.
 - Approvals and answers stay in DSH; the pet never grants authority. Off by default and
   Windows Desktop only. Runtime uses Windows WPF and built-in PowerShell 5.1 (no browser,

@@ -105,12 +105,13 @@ function Get-PetSessionCounts($Sessions) {
 function Get-PetCheerMs { return 900.0 }
 
 # Single-click reaction by current logical work state:
-#   sleeping (idle) -> 'cheer' (playful hop); coding -> 'busy' bubble; waiting -> 'waiting' bubble.
+# Every state pops a speech bubble and never switches to cheer:
+#   sleeping (idle) -> 'idle' sleep-talk bubble; coding -> 'busy'; waiting -> 'waiting'.
 function Get-PetTapKind($Sessions) {
     $logical = Get-PetLogicalMode $Sessions
     if ($logical -eq 'waiting') { return 'waiting' }
     if ($logical -eq 'coding') { return 'busy' }
-    return 'cheer'
+    return 'idle'
 }
 
 # Randomly pick a bubble line, avoiding an immediate repeat of the previous line.

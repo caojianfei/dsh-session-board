@@ -531,28 +531,16 @@ function Register-PetTap([double]$NowMs) {
 }
 function Invoke-WhaleSingleClickAction {
     $state = $script:PetState
-    $kind = Get-PetTapKind $state.Sessions
-    if ($kind -eq 'busy' -or $kind -eq 'waiting') {
-        Show-PetBubble $kind
-    } else {
-        Hide-PetBubble
-        [void](Start-PetCheer $state.Mood (Get-MonoMs) (Get-PetCheerMs))
-        $state.LastFrame = -1
-        if ($state.Ready) { Update-WhaleFrame } else { return }
-    }
+    if ($state.Disabling -or $state.Closing) { return }
+    # Single click only talks in every state (idle, busy, waiting); it never enters cheer.
+    Show-PetBubble (Get-PetTapKind $state.Sessions)
 }
 function Invoke-WhaleTap {
     try { Invoke-WhaleTapCore } catch { Write-PetFault 'tap' $_ }
 }
 function Invoke-WhaleTapCore {
-    $state = $script:PetState
-    if ($state.Disabling -or $state.Closing) { return }
-    $now = Get-MonoMs
-    # Playful greeting for idle mode (or assistive-tech Invoke). Busy/waiting states use bubbles instead.
-    Hide-PetBubble
-    [void](Start-PetCheer $state.Mood $now (Get-PetCheerMs))
-    $state.LastFrame = -1
-    Update-WhaleFrame
+    # Assistive-tech Invoke shares the state bubble reaction (idle uses sleep-talk).
+    Invoke-WhaleSingleClickAction
 }
 function Invoke-BoardToggle {
     $state = $script:PetState
@@ -571,7 +559,7 @@ function Show-PetBubbleCore([string]$Kind) {
     $state = $script:PetState
     $b = $state.Bubble
     if ($null -eq $b -or $null -eq $b.Window -or $state.Closing -or $state.Disabling -or $state.Dragging) { return }
-    $pool = if ($Kind -eq 'waiting') { $script:Strings.BubbleWaiting } else { $script:Strings.BubbleBusy }
+    $pool = if ($Kind -eq 'waiting') { $script:Strings.BubbleWaiting } elseif ($Kind -eq 'idle') { $script:Strings.BubbleIdle } else { $script:Strings.BubbleBusy }
     $text = Select-PetBubbleText $pool ([string]$b.LastText)
     if ([string]::IsNullOrWhiteSpace($text)) { return }
 
@@ -580,6 +568,9 @@ function Show-PetBubbleCore([string]$Kind) {
     if ($Kind -eq 'waiting') {
         $card.Background = Brush '#FCFFF8EB'; $card.BorderBrush = Brush '#F5B45309'
         $textBlock.Foreground = Brush '#FF92400E'
+    } elseif ($Kind -eq 'idle') {
+        $card.Background = Brush '#FCFAF5FF'; $card.BorderBrush = Brush '#F58B5CF6'
+        $textBlock.Foreground = Brush '#FF5B21B6'
     } else {
         $card.Background = Brush '#FCF0FDF4'; $card.BorderBrush = Brush '#F510B981'
         $textBlock.Foreground = Brush '#FF065F46'

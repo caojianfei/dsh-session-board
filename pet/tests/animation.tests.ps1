@@ -110,15 +110,16 @@ $thinkMs = 0.0; for ($i = 8; $i -lt $cspec.Frames; $i++) { $thinkMs += [double]$
 Assert-True ($typeMs / ($typeMs + $thinkMs) -ge 0.7) "typing share >= 70% ($typeMs ms typing vs $thinkMs ms thinking)"
 Assert-True ($typeMs -ge (2.5 * $thinkMs)) "typing duration is at least 2.5x thinking duration"
 
-# Tap reaction by work state + bubble text randomization.
-Assert-True ((Get-PetTapKind @()) -eq 'cheer') 'idle single click cheers'
+# Tap reaction by work state + bubble text randomization. Every state pops a bubble, never cheer.
+Assert-True ((Get-PetTapKind @()) -eq 'idle') 'idle single click pops sleep-talk bubble'
+Assert-True ((Get-PetTapKind @($sampleIdle)) -eq 'idle') 'idle session status still uses sleep-talk bubble'
 Assert-True ((Get-PetTapKind $sampleRunning) -eq 'busy') 'running single click pops busy bubble'
 Assert-True ((Get-PetTapKind $sampleWaiting) -eq 'waiting') 'waiting single click pops waiting bubble'
 Assert-True ((Get-PetTapKind (@($sampleRunning) + $sampleWaiting)) -eq 'waiting') 'mixed sessions prioritize waiting bubble'
 $jsonRoot = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\strings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($lang in @('zh', 'en')) {
     $loc = $jsonRoot.$lang
-    foreach ($poolName in @('BubbleBusy', 'BubbleWaiting')) {
+    foreach ($poolName in @('BubbleIdle', 'BubbleBusy', 'BubbleWaiting')) {
         $pool = @($loc.$poolName)
         Assert-True ($pool.Count -ge 5) "$lang $poolName has several lines"
         $prev = ''
