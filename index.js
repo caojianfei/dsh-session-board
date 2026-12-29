@@ -27,6 +27,8 @@
  * supported way for a plugin to save its own configuration.
  */
 
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -45,11 +47,41 @@ const DEFAULTS = {
   notifyNeedsHuman: true,
   cooldownMs: 1500,
   windowsToast: true,
+  inAppNotification: true,
   sound: true,
   /** Span of the browser's 最近 view, in hours (1–168). */
   recentHours: 6,
   /** Desktop pet: a small always-on-top floating window (Windows Desktop). */
   desktopPet: false,
+  /** Take over the native left workspace browser by default (shadowing priority). */
+  takeoverWorkspace: true,
+}
+
+/** Persist failed-Session outcomes across Host restarts for this long at most. */
+const FAILED_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const FAILED_PERSIST_MAX = 30
+/** Debounce for writing the failed-Sessions cache file. */
+const FAILED_PERSIST_DEBOUNCE_MS = 300
+
+/** Pure helper: read the last *closed* turn from an event array. */
+function lastClosedTurnInEvents(events) {
+  if (!Array.isArray(events)) return undefined
+  let lastStart
+  let lastEnd
+  for (let index = events.length - 1; index >= 0 && (lastStart === undefined || lastEnd === undefined); index -= 1) {
+    const event = events[index]
+    if (lastEnd === undefined && event?.type === 'turn/end') lastEnd = event
+    else if (lastStart === undefined && event?.type === 'turn/start') lastStart = event
+  }
+  if (lastEnd === undefined) return undefined
+  if (lastStart !== undefined && Number(lastStart.seq ?? 0) > Number(lastEnd.seq ?? 0)) return undefined
+  const reason = lastEnd.data?.reason
+  return {
+    kind: reason?.kind ?? null,
+    error: typeof reason?.error?.message === 'string' ? reason.error.message : null,
+    at: typeof lastEnd.time === 'number' ? lastEnd.time : null,
+    startedAt: typeof lastStart?.time === 'number' ? lastStart.time : null,
+  }
 }
 
 const MAX_NOTICES = 50
@@ -79,6 +111,8 @@ const TOAST_ICON = join(PLUGIN_DIR, 'assets', 'toast-icon.png')
  * without remounting this plugin (no session-board reload and no pet restart
  * when unrelated settings are saved through a volatile-aware path). Cordis
  * passes volatile fields as `{ get() }` references inside the resolved config.
+ * `takeoverWorkspace` is volatile for the same reason: flipping it swaps the
+ * `sidebar.workspaces` occupant live without restarting the Host plugin.
  */
 export const Config = z.object({
   webhookUrl: z.string().default(DEFAULTS.webhookUrl),
@@ -89,9 +123,11 @@ export const Config = z.object({
   notifyNeedsHuman: z.boolean().default(DEFAULTS.notifyNeedsHuman),
   cooldownMs: z.number().default(DEFAULTS.cooldownMs),
   windowsToast: z.boolean().default(DEFAULTS.windowsToast),
+  inAppNotification: z.boolean().default(DEFAULTS.inAppNotification),
   sound: z.boolean().default(DEFAULTS.sound),
   recentHours: z.number().default(DEFAULTS.recentHours),
   desktopPet: z.boolean().default(DEFAULTS.desktopPet).volatile(),
+  takeoverWorkspace: z.boolean().default(DEFAULTS.takeoverWorkspace).volatile(),
 })
 
 const LABELS = {
@@ -190,7 +226,7 @@ function validateSettingsPatch(input) {
     if (input.language !== 'zh' && input.language !== 'en') throw new Error('language must be "zh" or "en"')
     next.language = input.language
   }
-  for (const flag of ['notifyCompleted', 'notifyFailed', 'notifyNeedsHuman', 'windowsToast', 'sound', 'desktopPet']) {
+  for (const flag of ['notifyCompleted', 'notifyFailed', 'notifyNeedsHuman', 'windowsToast', 'inAppNotification', 'sound', 'desktopPet', 'takeoverWorkspace']) {
     if (flag in input) {
       if (typeof input[flag] !== 'boolean') throw new Error(`${flag} must be a boolean`)
       next[flag] = input[flag]
@@ -243,6 +279,25 @@ export function apply(ctx, config, deps = {}) {
       petFlagLocal = value === true
     },
   })
+  const takeoverConfigRef = rawCfg.takeoverWorkspace !== null && typeof rawCfg.takeoverWorkspace === 'object'
+    && typeof rawCfg.takeoverWorkspace.get === 'function'
+    ? rawCfg.takeoverWorkspace
+    : null
+  let takeoverLocal = takeoverConfigRef !== null ? takeoverConfigRef.get() !== false : cfg.takeoverWorkspace !== false
+  let takeoverOverrideActive = false
+  let pendingTakeoverTarget = null
+  Object.defineProperty(cfg, 'takeoverWorkspace', {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      if (takeoverConfigRef !== null && !takeoverOverrideActive) return takeoverConfigRef.get() !== false
+      return takeoverLocal
+    },
+    set: (value) => {
+      takeoverOverrideActive = true
+      takeoverLocal = value !== false
+    },
+  })
   const bootId = randomUUID()
   const records = new Map()
   const notices = []
@@ -250,6 +305,17 @@ export function apply(ctx, config, deps = {}) {
   let noticeSeq = 0
   let disposed = false
   let settingsQueue = Promise.resolve()
+
+  // Persist failed-Session outcomes so a DSH restart does not make the 失败 list vanish.
+  // Snapshot file lives in DSH cache dir (or os temp when cache dir service is absent).
+  const failedCacheFile = deps.failedCacheFile ?? join(
+    process.env.DSH_CACHE_DIR || join(homedir(), '.dsh', 'cache'),
+    'session-board', 'failed-sessions.json',
+  )
+  let failedPersistTimer = null
+  let failedPersistSeq = 0
+  let initialFailureRestoreDone = false
+
   /** Last time a page asked for state; a watching page plays the chime itself. */
   let lastClientPollAt = 0
 
@@ -261,6 +327,156 @@ export function apply(ctx, config, deps = {}) {
     } catch {
       // A logger failure must not break the observed seam.
     }
+  }
+
+  function collectPersistableFailures() {
+    const now = Date.now()
+    const items = []
+    for (const rec of records.values()) {
+      if (rec.internal || rec.status !== 'failed') continue
+      if (now - (rec.updatedAt ?? 0) > FAILED_PERSIST_TTL_MS) continue
+      items.push({
+        id: rec.id,
+        title: typeof rec.title === 'string' ? rec.title : undefined,
+        detail: typeof rec.detail === 'string' ? rec.detail : '',
+        updatedAt: rec.updatedAt ?? now,
+        finishedAt: rec.finishedAt ?? rec.updatedAt ?? now,
+      })
+    }
+    items.sort((a, b) => b.updatedAt - a.updatedAt)
+    return items.slice(0, FAILED_PERSIST_MAX)
+  }
+
+  function schedulePersistFailedOutcomes() {
+    if (disposed) return
+    const mySeq = ++failedPersistSeq
+    if (failedPersistTimer !== null) clearTimeout(failedPersistTimer)
+    failedPersistTimer = setTimeout(() => {
+      failedPersistTimer = null
+      if (disposed) return
+      void writeFailedCacheNow()
+    }, FAILED_PERSIST_DEBOUNCE_MS)
+    failedPersistTimer.unref?.()
+    void mySeq
+  }
+
+  async function writeFailedCacheNow() {
+    const payload = { version: 1, writtenAt: Date.now(), items: collectPersistableFailures() }
+    const tmpPath = `${failedCacheFile}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+    try {
+      await mkdir(dirname(failedCacheFile), { recursive: true })
+      await writeFile(tmpPath, JSON.stringify(payload), 'utf8')
+      await rename(tmpPath, failedCacheFile)
+    } catch (err) {
+      warn(`session-board: failed-state cache write skipped: ${String(err?.message ?? err)}`)
+    }
+  }
+
+  /** Recover cached failed outcomes whose durable log still ends in a failed turn. */
+  async function restorePersistedFailures() {
+    let raw
+    let cacheMissing = false
+    try {
+      raw = await readFile(failedCacheFile, 'utf8')
+    } catch {
+      cacheMissing = true
+    }
+    let parsed = null
+    if (!cacheMissing) {
+      try { parsed = JSON.parse(raw) } catch { return }
+    }
+    const items = Array.isArray(parsed?.items) ? parsed.items.slice(0, FAILED_PERSIST_MAX) : []
+    const query = ctx.get('sessionQuery')
+    const now = Date.now()
+
+    // One-time backfill when upgrading from a version without the cache file:
+    // inspect only the most recently updated main Sessions via read-only sessionQuery
+    // and adopt those whose last closed turn is still failed within the last 24 hours.
+    const extraCandidates = []
+    if (cacheMissing && query && typeof query.listSessions === 'function') {
+      try {
+        const recordsList = await query.listSessions()
+        const candidates = (recordsList ?? [])
+          .filter(r => {
+            const h = r?.header
+            if (!h || h.origin === 'subagent' || h.origin === 'side' || h.parentSession != null) return false
+            if (r.formatStatus === 'migration-required') return false
+            return true
+          })
+          .map(r => ({ id: String(r.header.id), lastAt: Number(r.header.updatedAt ?? r.header.createdAt ?? 0) || 0 }))
+          .sort((a, b) => b.lastAt - a.lastAt)
+          .slice(0, 25)
+        for (const c of candidates) {
+          if (!items.some(it => it.id === c.id)) extraCandidates.push({ id: c.id, updatedAt: now, detail: '' })
+        }
+      } catch (err) {
+        warn(`session-board: failed-state backfill listing skipped: ${String(err?.message ?? err)}`)
+      }
+    }
+    const allCandidates = [...items, ...extraCandidates]
+    let changed = false
+    for (const item of allCandidates) {
+      if (disposed) return
+      if (!item || typeof item.id !== 'string' || item.id === '') continue
+      // Cached items honor 7-day TTL; one-time backfill items are limited to the last 24h.
+      const maxAge = items.includes(item) ? FAILED_PERSIST_TTL_MS : 24 * 60 * 60 * 1000
+      if (now - (Number(item.updatedAt) || 0) > maxAge) continue
+      if (findAgent(item.id)?.status === 'running') continue
+      const existing = records.get(item.id)
+      if (existing && (existing.status === 'running' || existing.status === 'waiting' || existing.status === 'failed')) continue
+
+      // Verify against durable log when sessionQuery is available so a turn
+      // superseded while we were offline is never resurrected as failed.
+      let closed
+      let header
+      if (query && typeof query.observeSession === 'function') {
+        let obs
+        try {
+          obs = await query.observeSession(item.id, { projectionMode: 'none' })
+          if (disposed) { closeObservation(obs); return }
+          header = obs.header
+          const events = Array.isArray(obs.events) ? obs.events : (obs.data?.snapshotEvents?.() ?? [])
+          closed = lastClosedTurnInEvents(events)
+        } catch {
+          // Session deleted or unreadable: skip.
+          continue
+        } finally {
+          closeObservation(obs)
+        }
+          if (closed === undefined || (closed.kind !== 'error' && closed.kind !== 'blocked')) continue
+        if (!items.includes(item) && Number(closed.at ?? 0) < now - maxAge) continue
+      }
+      // Re-check live status after await in case the session started meanwhile.
+      const afterAgent = findAgent(item.id)
+      if (afterAgent && afterAgent.status === 'running') continue
+      const recAfter = records.get(item.id)
+      if (recAfter && (recAfter.status === 'running' || recAfter.status === 'waiting')) continue
+
+      const sessionLike = recAfter?.session ?? { id: header?.id ?? item.id, header: header ?? { cwd: undefined } }
+      const rec = recordFor(sessionLike)
+      rec.status = 'failed'
+      rec.detail = closed?.error || item.detail || ''
+      rec.lastEndKind = closed?.kind || 'error'
+      rec.lastError = rec.detail || null
+      rec.startedAt = closed?.startedAt ?? null
+      rec.finishedAt = closed?.at ?? (item.finishedAt || item.updatedAt)
+      rec.updatedAt = closed?.at ?? item.updatedAt ?? now
+      if (header?.origin === 'subagent' || header?.origin === 'side' || header?.parentSession != null) rec.internal = true
+      if (typeof item.title === 'string' && item.title !== '') rec.title = item.title
+      changed = true
+    }
+    if (changed && !disposed) {
+      schedulePetPush()
+      schedulePersistFailedOutcomes()
+    }
+  }
+
+  function closeObservation(obs) {
+    if (!obs) return
+    try {
+      if (typeof obs.dispose === 'function') obs.dispose()
+      else if (typeof obs[Symbol.dispose] === 'function') obs[Symbol.dispose]()
+    } catch { /* best-effort */ }
   }
 
   /** Best-effort title: folded title, then project directory name, then id. */
@@ -280,14 +496,31 @@ export function apply(ctx, config, deps = {}) {
   /** Project label: registered Workspace title, else directory name. */
   const projectOf = (session) => {
     const cwd = session?.header?.cwd
-    if (typeof cwd !== 'string' || cwd === '') return ''
     try {
-      const workspaces = ctx.get('workspaceRegistry')?.list?.() ?? []
-      const match = workspaces.find(item => typeof item?.path === 'string' && normalizePath(item.path) === normalizePath(cwd))
+      const registry = ctx.get('workspaceRegistry')
+      const workspaces = registry?.list?.() ?? []
+      // Membership is tracked by Workspace id since DSH 0.4.0; fall back to the
+      // default environment's main directory for sessions outside accounting.
+      let match = typeof registry?.resolveBySession === 'function' && session?.id !== undefined
+        ? registry.resolveBySession(session.id)
+        : undefined
+      if (!match && typeof cwd === 'string' && cwd !== '') {
+        const mainDirOf = (item) => {
+          if (registry?.environments && item?.defaultEnvironmentId !== undefined) {
+            try { return registry.environments.mainDirectory(item.defaultEnvironmentId) } catch { /* missing env */ }
+          }
+          return typeof item?.path === 'string' ? item.path : undefined
+        }
+        match = workspaces.find(item => {
+          const dir = mainDirOf(item)
+          return typeof dir === 'string' && normalizePath(dir) === normalizePath(cwd)
+        })
+      }
       if (typeof match?.title === 'string' && match.title !== '') return match.title
     } catch {
       // Fall through to the directory name.
     }
+    if (typeof cwd !== 'string' || cwd === '') return ''
     const dir = basename(cwd)
     return dir !== '' ? dir : cwd
   }
@@ -463,22 +696,7 @@ export function apply(ctx, config, deps = {}) {
     } catch {
       return undefined
     }
-    let lastStart
-    let lastEnd
-    for (let index = events.length - 1; index >= 0 && (lastStart === undefined || lastEnd === undefined); index -= 1) {
-      const event = events[index]
-      if (lastEnd === undefined && event?.type === 'turn/end') lastEnd = event
-      else if (lastStart === undefined && event?.type === 'turn/start') lastStart = event
-    }
-    if (lastEnd === undefined) return undefined
-    if (lastStart !== undefined && lastStart.seq > lastEnd.seq) return undefined
-    const reason = lastEnd.data?.reason
-    return {
-      kind: reason?.kind ?? null,
-      error: typeof reason?.error?.message === 'string' ? reason.error.message : null,
-      at: typeof lastEnd.time === 'number' ? lastEnd.time : null,
-      startedAt: typeof lastStart?.time === 'number' ? lastStart.time : null,
-    }
+    return lastClosedTurnInEvents(events)
   }
 
   const finalize = (rec) => {
@@ -503,10 +721,12 @@ export function apply(ctx, config, deps = {}) {
     if (kind === 'error' || kind === 'blocked') {
       rec.status = 'failed'
       rec.detail = error || ''
+      schedulePersistFailedOutcomes()
       addNotice('failed', rec, rec.detail)
       schedulePetPush()
       return
     }
+    schedulePersistFailedOutcomes()
     if (kind === null || kind === 'aborted' || kind === 'interrupted' || kind === 'forked') {
       // No closed turn, stopped by the user/parent/host restart, or the Session
       // was forked mid-turn: the interval produced no result worth reporting.
@@ -1199,6 +1419,7 @@ export function apply(ctx, config, deps = {}) {
         if (kind === 'error' || kind === 'blocked') {
           rec.status = 'failed'
           rec.detail = rec.lastError || ''
+          schedulePersistFailedOutcomes()
         } else {
           // Every other closed turn — including a normal completion — reads as
           // idle; the outcome survives only for the optional detail hint.
@@ -1228,6 +1449,10 @@ export function apply(ctx, config, deps = {}) {
 
   seed()
   reconcilePet()
+  // Restore persisted failed Sessions from previous DSH runs asynchronously.
+  void restorePersistedFailures()
+    .catch(err => warn(`session-board: restore failed states failed: ${String(err)}`))
+    .finally(() => { initialFailureRestoreDone = true })
 
   // ------------------------------------------------------------- listeners
 
@@ -1334,9 +1559,17 @@ export function apply(ctx, config, deps = {}) {
 
   ctx.effect(() => () => {
     disposed = true
-    // Await the pet's clean exit so a plugin reload never races a lingering
-    // WPF window against its replacement.
-    return beginStopPet()
+    if (failedPersistTimer !== null) {
+      clearTimeout(failedPersistTimer)
+      failedPersistTimer = null
+    }
+    // Flush the failed-outcome snapshot before exit so quitting DSH right after
+    // a failure still restores the 失败 row on next boot. Await it alongside pet stop.
+    // Avoid clobbering the on-disk cache if a reload interrupts initial restore.
+    const flushFailed = (initialFailureRestoreDone || records.size > 0)
+      ? writeFailedCacheNow().catch(() => {})
+      : Promise.resolve()
+    return Promise.all([beginStopPet(), flushFailed]).then(() => undefined)
   }, 'session-board: desktop pet disposal')
 
   // ---------------------------------------------------------------- state
@@ -1351,7 +1584,9 @@ export function apply(ctx, config, deps = {}) {
     cooldownMs: Number.isFinite(cfg.cooldownMs) ? cfg.cooldownMs : DEFAULTS.cooldownMs,
     recentHours: Number.isFinite(cfg.recentHours) && cfg.recentHours >= 1 ? cfg.recentHours : DEFAULTS.recentHours,
     windowsToast: cfg.windowsToast !== false,
+    inAppNotification: cfg.inAppNotification !== false,
     sound: cfg.sound !== false,
+    takeoverWorkspace: cfg.takeoverWorkspace !== false,
     desktopPet: cfg.desktopPet === true,
     desktopPetAvailable: petAvailable(),
     desktopPetStatus: petStatus,
@@ -1407,7 +1642,23 @@ export function apply(ctx, config, deps = {}) {
       }
       // Apply non-volatile values locally as well (their effect updates ride
       // on `cfg`, and Cordis remounts for non-volatile changes anyway).
-      Object.assign(cfg, next)
+      // Volatile getters must not be overwritten with plain values, or their
+      // live `{ get() }` binding is shadowed on `cfg`.
+      for (const [key, value] of Object.entries(next)) {
+        if (key === 'desktopPet' || key === 'takeoverWorkspace') continue
+        cfg[key] = value
+      }
+      if ('takeoverWorkspace' in next) {
+        cfg.takeoverWorkspace = next.takeoverWorkspace
+        // Keep the optimistic value until the volatile ref reflects it (or a newer
+        // external update arrives via `loader/volatile-update`). When ref is not a
+        // live wrapper (plain config in tests / non-volatile runtime), clear immediately.
+        pendingTakeoverTarget = next.takeoverWorkspace
+        if (takeoverConfigRef === null || takeoverConfigRef.get() === pendingTakeoverTarget) {
+          takeoverOverrideActive = false
+          pendingTakeoverTarget = null
+        }
+      }
       if ('desktopPet' in next) {
         cfg.desktopPet = next.desktopPet
         // Always release the optimistic override here: while this queued write
@@ -1437,11 +1688,22 @@ export function apply(ctx, config, deps = {}) {
     return (await run).settings
   }
 
-  // Keep `cfg.desktopPet` aligned with a volatile update committed through
-  // another path (settings page, hand-edited profile patch, etc.).
+  // Keep `cfg.desktopPet` and `cfg.takeoverWorkspace` aligned with a volatile
+  // update committed through another path (settings page, hand-edited profile
+  // patch, etc.).
   let lastVolatilePetFlag = petConfigRef !== null ? petConfigRef.get() === true : cfg.desktopPet === true
+  let lastVolatileTakeoverFlag = takeoverConfigRef !== null ? takeoverConfigRef.get() !== false : cfg.takeoverWorkspace !== false
   ctx.effect(() => ctx.on('loader/volatile-update', () => {
     if (disposed) return
+    if (takeoverConfigRef !== null) {
+      const now = takeoverConfigRef.get() !== false
+      const changed = now !== lastVolatileTakeoverFlag
+      lastVolatileTakeoverFlag = now
+      if (pendingTakeoverTarget === null || now === pendingTakeoverTarget || !changed) {
+        takeoverOverrideActive = false
+        pendingTakeoverTarget = null
+      }
+    }
     if (petConfigRef === null) return
     const now = petConfigRef.get() === true
     // Ignore stale volatile-update callbacks belonging to an earlier write in
@@ -1548,4 +1810,4 @@ export function apply(ctx, config, deps = {}) {
 }
 
 /** Pure helpers exposed for the bundle's own checks; not part of the plugin API. */
-export const __internals = { DEFAULTS, validateSettingsPatch, WINDOWS_TOAST_APP_ID, TOAST_ICON, Config }
+export const __internals = { DEFAULTS, validateSettingsPatch, WINDOWS_TOAST_APP_ID, TOAST_ICON, Config, lastClosedTurnInEvents }

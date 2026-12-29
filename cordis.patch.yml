@@ -11,9 +11,14 @@
 #   cooldownMs:      1500 — per-Session, per-kind de-duplication window.
 #   recentHours:     6 — span of the board's 最近 view, in hours (1–168).
 #   windowsToast:    true — native Windows toast (needs DSH running on Windows).
-#   sound:           true — a focused, audio-ready DSH page plays the chime
-#                    and the Windows toast is silent; otherwise the Windows
-#                    toast plays the system sound.
+#   inAppNotification: true — in-page reminder cards (independent of windowsToast).
+#   sound:           true — a focused, audio-ready DSH page with in-app
+#                    notifications enabled plays the chime and the Windows
+#                    toast is silent; otherwise the Windows toast plays the
+#                    system sound (when enabled).
+#   takeoverWorkspace: true — fill `sidebar.workspaces` (priority -10) with the
+#                    board-enhanced browser instead of the shipped one; switchable
+#                    live from the board's settings or the sidebar's settings menu.
 #   desktopPet:      false — the Windows Desktop floating pet; persisted across
 #                    restarts and switchable live from the board's main page
 #                    switch (declared `.volatile()` in index.js so toggling it
@@ -31,5 +36,7 @@
         cooldownMs: 1500
         recentHours: 6
         windowsToast: true
+        inAppNotification: true
         sound: true
+        takeoverWorkspace: true
         desktopPet: false
