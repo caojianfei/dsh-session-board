@@ -54,13 +54,15 @@ If you manage your profile's `cordis.patch.yml` directly, mount this directory a
 
 ### Option 4: through the plugin market (Discover page)
 
-This repository ships a DSH plugin market format-1 index at `market/index.json` (git source, commit-pinned). Add it as an index source under DSH's **Plugins → Discover** or settings (optional; enable the **custom plugin indexes** experimental bundle first):
+This repository ships a DSH plugin market format-1 index at `market/index.json` (npm source, automatically synced with every npm release for version and `engines.dsh`). Add it as an index source under DSH's **Plugins → Discover** or settings (optional; enable the **custom plugin indexes** experimental bundle first):
 
 ```text
 git+https://github.com/caojianfei/dsh-session-board.git?path=market%2Findex.json
 ```
 
 The plugin then appears on the Discover page for one-click installation.
+
+> Release and DSH version-compatibility workflow for maintainers: see [RELEASE.md](RELEASE.md).
 
 ### Requirements
 

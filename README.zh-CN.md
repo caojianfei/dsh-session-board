@@ -54,13 +54,15 @@ pnpm add @caojianfei/dsh-session-board
 
 ### 方式四：通过插件市场索引（Discover 页）
 
-本仓库的 `market/index.json` 是一个 DSH 插件市场 format-1 索引（git 源、commit 固定）。在 DSH 的 **插件 → 发现（Discover）** 或设置中添加这个索引源（可选；需要先启用 **自定义插件索引** 实验性 bundle）：
+本仓库的 `market/index.json` 是一个 DSH 插件市场 format-1 索引（npm 源，随每次 npm 发版自动同步版本与 `engines.dsh`）。在 DSH 的 **插件 → 发现（Discover）** 或设置中添加这个索引源（可选；需要先启用 **自定义插件索引** 实验性 bundle）：
 
 ```text
 git+https://github.com/caojianfei/dsh-session-board.git?path=market%2Findex.json
 ```
 
 之后即可在 Discover 页浏览并一键安装本插件。
+
+> 维护者发布与 DSH 兼容跟进流程见 [RELEASE.md](RELEASE.md)。
 
 ### 环境要求
 

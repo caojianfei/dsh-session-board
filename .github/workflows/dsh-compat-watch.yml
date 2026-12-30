@@ -1,0 +1,126 @@
+name: DSH Compatibility Watch
+
+# Runs daily (09:00 Asia/Shanghai = 01:00 UTC) and on demand, checks whether a new DSH
+# release works with this plugin:
+# - Compatible: opens a PR bumping `engines.dsh` + plugin patch version + `market/index.json`.
+#   Merging that PR (tagged vX.Y.Z pushed) triggers `release.yml` to publish to npm.
+# - Incompatible: opens (or updates) a GitHub Issue with test failures and migration guide links.
+
+on:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Explicit DSH version to test (leave blank for npm `latest` dist-tag)'
+        type: string
+        default: ''
+      dist_tag:
+        description: 'npm dist-tag to track'
+        type: string
+        default: 'latest'
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install plugin dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run DSH compatibility check
+        id: compat
+        shell: pwsh
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          $argsList = @('scripts/check-dsh-compat.mjs', '--json-out', "$env:RUNNER_TEMP/compat.json", '--report-out', "$env:RUNNER_TEMP/compat.md")
+          if ($env:INPUT_TARGET) { $argsList += @('--target', $env:INPUT_TARGET) }
+          if ($env:INPUT_DIST_TAG) { $argsList += @('--dist-tag', $env:INPUT_DIST_TAG) }
+          node @argsList
+          $code = $LASTEXITCODE
+          Write-Host "compat exit code: $code"
+          if ($code -eq 0) {
+            $j = Get-Content "$env:RUNNER_TEMP/compat.json" -Raw | ConvertFrom-Json
+            "changed=$($j.changed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+            "compatible=true" >> $env:GITHUB_OUTPUT
+            "target=$($j.target)" >> $env:GITHUB_OUTPUT
+            "plugin_version=$($j.plugin_version)" >> $env:GITHUB_OUTPUT
+          } elseif ($code -eq 2) {
+            $j = Get-Content "$env:RUNNER_TEMP/compat.json" -Raw | ConvertFrom-Json
+            "changed=false" >> $env:GITHUB_OUTPUT
+            "compatible=false" >> $env:GITHUB_OUTPUT
+            "target=$($j.target)" >> $env:GITHUB_OUTPUT
+            exit 0
+          } else {
+            exit $code
+          }
+
+      - name: Open or update compatibility-bump PR (when compatible)
+        if: ${{ steps.compat.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_DSH: ${{ steps.compat.outputs.target }}
+          PLUGIN_VERSION: ${{ steps.compat.outputs.plugin_version }}
+        shell: pwsh
+        run: |
+          $branch = "auto/dsh-$TARGET_DSH-compat"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b $branch
+          git add package.json README.md README.zh-CN.md market/index.json .github/dsh-compat-state.json
+          git commit -m "chore(deps): verify compatibility with DSH $TARGET_DSH (v$PLUGIN_VERSION)"
+          git push origin $branch --force
+
+          $body = Get-Content "$env:RUNNER_TEMP/compat.md" -Raw
+          $existing = gh pr list --head $branch --state open --json number --jq '.[0].number'
+          if ($existing) {
+            gh pr edit $existing --body $body
+            Write-Host "Updated existing PR #$existing"
+          } else {
+            $url = gh pr create --base main --head $branch `
+              --title "chore(deps): support DSH $TARGET_DSH (v$PLUGIN_VERSION)" `
+              --body $body
+            Write-Host "Created PR: $url"
+            # Enable auto-merge (squash) if enabled in repo settings; otherwise merge manually after review.
+            $prNumber = ($url -split '/')[-1]
+            gh pr merge $prNumber --auto --squash 2>$null
+          }
+
+      - name: Open or update compatibility issue (when incompatible)
+        if: ${{ steps.compat.outputs.compatible == 'false' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_DSH: ${{ steps.compat.outputs.target }}
+        shell: pwsh
+        run: |
+          $title = "DSH $TARGET_DSH 兼容性适配跟踪"
+          $body = Get-Content "$env:RUNNER_TEMP/compat.md" -Raw
+          gh label create "compatibility" --color "D93F0B" --description "DSH version compatibility tracking" --force 2>$null
+          $existing = gh issue list --search "in:title `"$title`"" --state open --json number --jq '.[0].number'
+          if ($existing) {
+            gh issue comment $existing --body $body
+            Write-Host "Commented on existing issue #$existing"
+          } else {
+            $url = gh issue create --title $title --body $body --label "compatibility"
+            Write-Host "Created issue: $url"
+          }
