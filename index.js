@@ -37,11 +37,26 @@ import net from 'node:net'
 import notifier from 'node-notifier'
 import z from '@deepseek-ai/schemastery'
 
+/** Official DSH interface locales (matches @deepseek-ai/dsh-client-locale). */
+export const SUPPORTED_LOCALES = ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
+const NOTICE_LANGUAGES = ['auto', ...SUPPORTED_LOCALES]
+
+/** Map a BCP 47 locale tag ('zh-CN', 'pt-BR', …) to one of the 8 official ids. */
+function normalizeLocaleId(value) {
+  if (typeof value !== 'string') return undefined
+  const tag = value.trim().toLowerCase()
+  if (tag === '') return undefined
+  if (SUPPORTED_LOCALES.includes(tag)) return tag
+  const primary = tag.split('-')[0]
+  return SUPPORTED_LOCALES.includes(primary) ? primary : undefined
+}
+
 /** Coalesced defaults; every field may be omitted from the row's `config`. */
 const DEFAULTS = {
   webhookUrl: '',
   webhookKind: 'feishu',
-  language: 'zh',
+  /** 'auto' follows the user's current DSH locale; or one of the 8 official ids. */
+  language: 'auto',
   notifyCompleted: true,
   notifyFailed: true,
   notifyNeedsHuman: true,
@@ -117,7 +132,7 @@ const TOAST_ICON = join(PLUGIN_DIR, 'assets', 'toast-icon.png')
 export const Config = z.object({
   webhookUrl: z.string().default(DEFAULTS.webhookUrl),
   webhookKind: z.union(['feishu', 'json']).default(DEFAULTS.webhookKind),
-  language: z.union(['zh', 'en']).default(DEFAULTS.language),
+  language: z.union(NOTICE_LANGUAGES).default(DEFAULTS.language),
   notifyCompleted: z.boolean().default(DEFAULTS.notifyCompleted),
   notifyFailed: z.boolean().default(DEFAULTS.notifyFailed),
   notifyNeedsHuman: z.boolean().default(DEFAULTS.notifyNeedsHuman),
@@ -162,6 +177,102 @@ const LABELS = {
     turn: 'Turn',
     limit: 'Reached the output limit; the task may be incomplete',
     outputLimited: 'Reached the output limit',
+  },
+  ja: {
+    completed: '✅ セッション完了',
+    failed: '⚠️ セッション失敗',
+    truncated: '⚠️ セッションが出力上限に達しました',
+    needsHuman: '🔔 対応が必要です',
+    approval: 'ツール実行の承認待ち',
+    approvalShort: '承認待ち',
+    question: '質問への回答待ち',
+    questionShort: '回答待ち',
+    planReview: '計画レビュー待ち',
+    planReviewShort: '計画レビュー待ち',
+    project: 'プロジェクト',
+    turn: 'ターン',
+    limit: '最大出力長に達しました。タスクが未完了の可能性があります',
+    outputLimited: '最大出力長に到達',
+  },
+  es: {
+    completed: '✅ Sesión terminada',
+    failed: '⚠️ Sesión fallida',
+    truncated: '⚠️ La sesión alcanzó el límite de salida',
+    needsHuman: '🔔 Necesita tu atención',
+    approval: 'Esperando aprobación de herramienta',
+    approvalShort: 'Esperando aprobación',
+    question: 'Esperando una respuesta',
+    questionShort: 'Esperando respuesta',
+    planReview: 'Esperando revisión del plan',
+    planReviewShort: 'Revisión del plan',
+    project: 'Proyecto',
+    turn: 'Turno',
+    limit: 'Se alcanzó el límite de salida; la tarea puede estar incompleta',
+    outputLimited: 'Límite de salida alcanzado',
+  },
+  fr: {
+    completed: '✅ Session terminée',
+    failed: '⚠️ Session échouée',
+    truncated: '⚠️ Limite de sortie atteinte pour la session',
+    needsHuman: '🔔 Votre intervention est requise',
+    approval: 'En attente d’approbation d’un outil',
+    approvalShort: 'En attente d’approbation',
+    question: 'En attente d’une réponse',
+    questionShort: 'En attente d’une réponse',
+    planReview: 'En attente de relecture du plan',
+    planReviewShort: 'Relecture du plan',
+    project: 'Projet',
+    turn: 'Tour',
+    limit: 'Limite de sortie atteinte ; la tâche peut être incomplète',
+    outputLimited: 'Limite de sortie atteinte',
+  },
+  de: {
+    completed: '✅ Sitzung abgeschlossen',
+    failed: '⚠️ Sitzung fehlgeschlagen',
+    truncated: '⚠️ Sitzung hat das Ausgabelimit erreicht',
+    needsHuman: '🔔 Ihre Eingabe wird benötigt',
+    approval: 'Wartet auf Tool-Freigabe',
+    approvalShort: 'Wartet auf Freigabe',
+    question: 'Wartet auf eine Antwort',
+    questionShort: 'Wartet auf Antwort',
+    planReview: 'Wartet auf Planprüfung',
+    planReviewShort: 'Planprüfung ausstehend',
+    project: 'Projekt',
+    turn: 'Runde',
+    limit: 'Ausgabelimit erreicht; die Aufgabe ist möglicherweise unvollständig',
+    outputLimited: 'Ausgabelimit erreicht',
+  },
+  ru: {
+    completed: '✅ Сессия завершена',
+    failed: '⚠️ Сессия завершилась с ошибкой',
+    truncated: '⚠️ Сессия достигла лимита вывода',
+    needsHuman: '🔔 Требуется ваше участие',
+    approval: 'Ожидание одобрения инструмента',
+    approvalShort: 'Ожидание одобрения',
+    question: 'Ожидание ответа на вопрос',
+    questionShort: 'Ожидание ответа',
+    planReview: 'Ожидание проверки плана',
+    planReviewShort: 'Проверка плана',
+    project: 'Проект',
+    turn: 'Ход',
+    limit: 'Достигнут лимит вывода; задача может быть не завершена',
+    outputLimited: 'Достигнут лимит вывода',
+  },
+  pt: {
+    completed: '✅ Sessão concluída',
+    failed: '⚠️ Sessão falhou',
+    truncated: '⚠️ Sessão atingiu o limite de saída',
+    needsHuman: '🔔 Precisa da sua atenção',
+    approval: 'Aguardando aprovação de ferramenta',
+    approvalShort: 'Aguardando aprovação',
+    question: 'Aguardando uma resposta',
+    questionShort: 'Aguardando resposta',
+    planReview: 'Aguardando revisão do plano',
+    planReviewShort: 'Revisão do plano',
+    project: 'Projeto',
+    turn: 'Turno',
+    limit: 'Limite de saída atingido; a tarefa pode estar incompleta',
+    outputLimited: 'Limite de saída atingido',
   },
 }
 
@@ -223,7 +334,7 @@ function validateSettingsPatch(input) {
     next.webhookKind = input.webhookKind
   }
   if ('language' in input) {
-    if (input.language !== 'zh' && input.language !== 'en') throw new Error('language must be "zh" or "en"')
+    if (!NOTICE_LANGUAGES.includes(input.language)) throw new Error(`language must be "auto" or one of ${SUPPORTED_LOCALES.join(', ')}`)
     next.language = input.language
   }
   for (const flag of ['notifyCompleted', 'notifyFailed', 'notifyNeedsHuman', 'windowsToast', 'inAppNotification', 'sound', 'desktopPet', 'takeoverWorkspace']) {
@@ -319,7 +430,41 @@ export function apply(ctx, config, deps = {}) {
   /** Last time a page asked for state; a watching page plays the chime itself. */
   let lastClientPollAt = 0
 
-  const labels = () => LABELS[cfg.language === 'en' ? 'en' : 'zh']
+  // Browser-reported active DSH UI locale (includes browser-derived selection
+  // when the user never picked an explicit preference).
+  let clientLocale = undefined
+
+  /** Read the explicit Host `locale.preference` persisted by dsh-client-locale. */
+  const hostLocalePreference = () => {
+    try {
+      const entries = ctx.get('configEditor')?.entries?.() ?? []
+      for (const entry of entries) {
+        const id = entry?.options?.id ?? entry?.id
+        const name = entry?.options?.name ?? entry?.name
+        if (id !== 'locale' && name !== '@deepseek-ai/dsh-client-locale') continue
+        const rawConfig = entry?.fiber?.config ?? entry?.config ?? entry?.options?.config ?? {}
+        let value = rawConfig?.preference
+        if (value !== null && typeof value === 'object' && typeof value.get === 'function') value = value.get()
+        const normalized = normalizeLocaleId(value)
+        if (normalized !== undefined) return normalized
+      }
+    } catch { /* best-effort */ }
+    return undefined
+  }
+
+  /** Current DSH interface locale: browser-reported > persisted preference > en. */
+  const uiLocale = () => clientLocale ?? hostLocalePreference() ?? 'en'
+  /** Effective notice language: explicit setting or current DSH interface locale. */
+  const noticeLanguage = () => (cfg.language !== 'auto' && SUPPORTED_LOCALES.includes(cfg.language) ? cfg.language : uiLocale())
+  const labels = () => LABELS[noticeLanguage()] ?? LABELS.en
+
+  /** Record the polling browser's DSH locale; push updates to the pet on change. */
+  const reportClientLocale = (value) => {
+    const normalized = normalizeLocaleId(value)
+    if (normalized === undefined || normalized === clientLocale) return
+    clientLocale = normalized
+    schedulePetPush()
+  }
 
   const warn = (message) => {
     try {
@@ -1016,7 +1161,7 @@ export function apply(ctx, config, deps = {}) {
     petSend({
       type: 'state',
       now: Date.now(),
-      language: cfg.language === 'en' ? 'en' : 'zh',
+      language: uiLocale(),
       sessions: petSessions(),
     })
   }
@@ -1547,11 +1692,12 @@ export function apply(ctx, config, deps = {}) {
       const session = request?.agent?.session
       if (session !== undefined) {
         const lang = labels()
+        const langId = noticeLanguage()
         const tool = typeof request.toolName === 'string' ? request.toolName : ''
         const display = request.displayReason
-        const reason = typeof display?.[cfg.language] === 'string'
-          ? display[cfg.language]
-          : (typeof request.reason === 'string' ? request.reason : '')
+        const reason = typeof display?.[langId] === 'string'
+          ? display[langId]
+          : (typeof display?.en === 'string' ? display.en : (typeof request.reason === 'string' ? request.reason : ''))
         const detail = [lang.approval, tool, reason].filter(Boolean).join(' · ')
         token = trackPending(session, 'approval', detail)
       }
@@ -1620,7 +1766,8 @@ export function apply(ctx, config, deps = {}) {
   const publicSettings = () => ({
     webhookUrl: typeof cfg.webhookUrl === 'string' ? cfg.webhookUrl : '',
     webhookKind: cfg.webhookKind === 'json' ? 'json' : 'feishu',
-    language: cfg.language === 'en' ? 'en' : 'zh',
+    language: NOTICE_LANGUAGES.includes(cfg.language) ? cfg.language : 'auto',
+    uiLocale: uiLocale(),
     notifyCompleted: cfg.notifyCompleted !== false,
     notifyFailed: cfg.notifyFailed !== false,
     notifyNeedsHuman: cfg.notifyNeedsHuman !== false,
@@ -1738,6 +1885,7 @@ export function apply(ctx, config, deps = {}) {
   let lastVolatileTakeoverFlag = takeoverConfigRef !== null ? takeoverConfigRef.get() !== false : cfg.takeoverWorkspace !== false
   ctx.effect(() => ctx.on('loader/volatile-update', () => {
     if (disposed) return
+    schedulePetPush()
     if (takeoverConfigRef !== null) {
       const now = takeoverConfigRef.get() !== false
       const changed = now !== lastVolatileTakeoverFlag
@@ -1787,11 +1935,15 @@ export function apply(ctx, config, deps = {}) {
         }
         try {
           let chimeReady = false
+          let queryLocale
           try {
-            chimeReady = new URL(req.url ?? '', 'http://localhost').searchParams.get('chime') === 'ready'
+            const params = new URL(req.url ?? '', 'http://localhost').searchParams
+            chimeReady = params.get('chime') === 'ready'
+            queryLocale = params.get('locale')
           } catch {
             chimeReady = false
           }
+          reportClientLocale(queryLocale)
           if (chimeReady) lastClientPollAt = Date.now()
           sendJson(res, 200, snapshot())
         } catch (error) {
@@ -1853,4 +2005,4 @@ export function apply(ctx, config, deps = {}) {
 }
 
 /** Pure helpers exposed for the bundle's own checks; not part of the plugin API. */
-export const __internals = { DEFAULTS, validateSettingsPatch, WINDOWS_TOAST_APP_ID, TOAST_ICON, Config, lastClosedTurnInEvents }
+export const __internals = { DEFAULTS, SUPPORTED_LOCALES, normalizeLocaleId, validateSettingsPatch, WINDOWS_TOAST_APP_ID, TOAST_ICON, Config, lastClosedTurnInEvents }

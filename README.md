@@ -198,7 +198,7 @@ All fields can also be set directly in your profile's `cordis.patch.yml`:
 | `windowsToast` | `true` | Send native Windows toast from the Host (Host must run on Windows). |
 | `inAppNotification` | `true` | Show reminder cards at the top of the DSH page; independent of `windowsToast`. |
 | `sound` | `true` | Play reminder sound (coordinates page chime and system sound automatically). |
-| `language` | `'zh'` | Wording language for toasts, webhook text, and blocker details: `'zh'` or `'en'`. Page UI still follows DSH's language. |
+| `language` | `'auto'` | Wording language for Windows toasts, webhook text, and blocker details: `'auto'` (default — follows the current DSH interface language) or any official DSH locale `'zh'`, `'en'`, `'ja'`, `'es'`, `'fr'`, `'de'`, `'ru'`, `'pt'`. The board/sidebar UI, desktop pet, and plugin detail metadata always follow DSH's current interface language (`zh`, `en`, `ja`, `es`, `fr`, `de`, `ru`, `pt`). |
 | `cooldownMs` | `1500` | Minimum gap for the same kind on one Session (integer, 0–60000 ms). |
 | `recentHours` | `6` | Time window for the **Recent** tab (integer, 1–168 hours). |
 | `webhookKind` | `'feishu'` | `'feishu'` posts `{msg_type:'text',content:{text}}`; `'json'` posts the raw notice object. |

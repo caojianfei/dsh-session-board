@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Panel de sesiones",
+    "description": "Reemplaza por defecto el navegador nativo de espacios de trabajo de la izquierda (sombreado con prioridad -10 conservando agrupación, orden, búsqueda, selección de carpetas, menús, ranuras de fila, arrastre y diálogos) y añade resaltado de ejecución, aprobación y fallo, y filtros rápidos, con vuelta instantánea al nativo. Incluye un panel independiente con árbol de proyectos y avisos con proyecto y título cuando una sesión principal termina, falla o espera aprobación, con sonido de Windows, mascota de escritorio y Webhook. La interfaz y los avisos siguen el idioma de DSH (8 idiomas)."
+  }
+}

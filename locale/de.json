@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sitzungsübersicht",
+    "description": "Übernimmt standardmäßig die native Arbeitsbereichsliste links (Priorität -10; Gruppierung, Sortierung, Suche, Ordnerauswahl, Hover- und Kontextmenüs, Zeilen-Slots, Drag & Drop und Dialoge bleiben erhalten) und ergänzt Hervorhebungen für laufend / Freigabe / fehlgeschlagen sowie Schnellfilter, mit einem Klick zurück zur nativen Liste. Bietet ein eigenes Übersichtspanel mit Projektbaum und Benachrichtigungen mit Projekt und Titel bei Abschluss, Fehler oder Freigabewarten einer Haupt-Sitzung, optional mit Windows-Ton, Desktop-Haustier und Webhook. Oberfläche und Texte folgen der DSH-Sprache (8 Sprachen)."
+  }
+}

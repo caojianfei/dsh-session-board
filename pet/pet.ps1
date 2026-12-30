@@ -802,7 +802,8 @@ function Receive-PetSnapshot($message) {
     $state = $script:PetState
     $sessions = @($message.sessions | Where-Object { $null -ne $_ -and $_.id -and ($_.status -eq 'waiting' -or $_.status -eq 'running') })
     $state.Sessions = $sessions
-    $state.Language = if ($message.language -eq 'en') { 'en' } else { 'zh' }
+    $msgLang = if ($message.language) { ([string]$message.language).ToLowerInvariant() } else { 'en' }
+    $state.Language = if ($msgLang.StartsWith('zh')) { 'zh' } elseif ($msgLang.Contains('-')) { $msgLang.Split('-')[0] } else { $msgLang }
     $script:Strings = Get-PetStrings $state.Language
     Update-WhaleFrame
     if ($state.Board.Visible) {
@@ -848,7 +849,7 @@ function Receive-PetMessage($message) {
 }
 
 # --------------------------------------------------------------- resources
-$script:Strings = Get-PetStrings 'zh'
+$script:Strings = Get-PetStrings 'en'
 $sprites = @{}
 $frameDir = Join-Path $PSScriptRoot 'frames'
 foreach ($name in Get-PetAnimationNames) {

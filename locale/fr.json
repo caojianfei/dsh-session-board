@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tableau des sessions",
+    "description": "Prend par défaut en charge la liste native des espaces de travail à gauche (priorité -10, en conservant groupement, tri, recherche, choix de dossier, menus, slots de ligne, glisser-déposer et dialogues) et ajoute des surlignages en cours / approbation / échec et des filtres rapides, avec retour à l’affichage natif en un clic. Conserve un panneau indépendant en arborescence et envoie des rappels avec projet et titre à la fin, l’échec ou l’attente d’approbation d’une session principale, avec son Windows, compagnon de bureau et Webhook. L’interface et les rappels suivent la langue de DSH (8 langues)."
+  }
+}

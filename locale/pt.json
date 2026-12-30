@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Quadro de sessões",
+    "description": "Assume por padrão a lista nativa de espaços de trabalho à esquerda (prioridade -10 mantendo agrupamento, ordenação, pesquisa, seleção de pastas, menus, slots de linha, arrastar e diálogos) e adiciona destaques de execução, aprovação e falha e filtros rápidos, com retorno à lista nativa com um clique. Mantém um painel independente com árvore de projetos e lembretes com projeto e título quando uma sessão principal termina, falha ou aguarda aprovação, com som do Windows, pet de mesa e Webhook. A interface e os avisos seguem o idioma do DSH (8 idiomas)."
+  }
+}

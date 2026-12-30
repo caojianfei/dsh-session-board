@@ -6,7 +6,10 @@
 # `~/.dsh/profiles/<profile>/cordis.patch.yml`.
 #   webhookUrl:      '' — empty disables the webhook; any http(s) URL enables it.
 #   webhookKind:     'feishu' | 'json' (default 'feishu').
-#   language:        'zh' | 'en' (default 'zh') — notice wording.
+#   language:        'auto' | 'zh' | 'en' | 'ja' | 'es' | 'fr' | 'de' | 'ru' | 'pt'
+#                    (default 'auto') — notice wording language; 'auto' follows
+#                    the current DSH interface language. Board UI and desktop pet
+#                    always follow the DSH interface language.
 #   notifyCompleted / notifyFailed / notifyNeedsHuman: true by default.
 #   cooldownMs:      1500 — per-Session, per-kind de-duplication window.
 #   recentHours:     6 — span of the board's 最近 view, in hours (1–168).
@@ -29,7 +32,7 @@
       config:
         webhookUrl: ''
         webhookKind: feishu
-        language: zh
+        language: auto
         notifyCompleted: true
         notifyFailed: true
         notifyNeedsHuman: true

@@ -203,7 +203,7 @@ Host 把一次 **操作** 定义为 Agent 的一段连续运行区间：`running
 | `windowsToast` | `true` | 由 Host 发送原生 Windows 系统通知（需 Host 在 Windows 上运行）。 |
 | `inAppNotification` | `true` | 在 DSH 页面顶部弹出提醒卡片；与 `windowsToast` 相互独立。 |
 | `sound` | `true` | 播放提醒声音（自动协调页面提示音与系统提示音，详见下文）。 |
-| `language` | `'zh'` | 系统通知、Webhook 文本和阻塞明细的语言：`'zh'` 或 `'en'`。页面 UI 语言仍跟随 DSH。 |
+| `language` | `'auto'` | 系统通知、Webhook 文本和阻塞明细的文案语言：默认 `'auto'` 自动跟随当前 DSH 界面语言，也可固定为 `'zh'`、`'en'`、`'ja'`、`'es'`、`'fr'`、`'de'`、`'ru'`、`'pt'` 之一。看板/接管侧边栏界面、桌面宠物和插件详情元数据始终跟随 DSH 当前界面语言（支持全部 8 种官方语种）。 |
 | `cooldownMs` | `1500` | 同一会话同一类提醒的最小间隔（整数，0–60000 毫秒）。 |
 | `recentHours` | `6` | 「最近」标签展示的时间窗口（整数，1–168 小时）。 |
 | `webhookKind` | `'feishu'` | `'feishu'` 发送 `{msg_type:'text',content:{text}}`；`'json'` 发送原始 JSON 对象。 |
