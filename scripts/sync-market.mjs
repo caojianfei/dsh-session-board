@@ -77,7 +77,8 @@ export async function buildMarketIndex({ root = ROOT, skipNpm = false } = {}) {
       const res = await fetch(`${registry}/${registryPath}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
       if (res.ok) {
         const packument = await res.json();
-        publishedVersions = Object.keys(packument.versions || {}).filter(isValid);
+        // Filter out npm staged-publishing placeholder stubs (e.g. 0.0.0-stage) which have no real code.
+        publishedVersions = Object.keys(packument.versions || {}).filter(v => isValid(v) && v !== '0.0.0-stage' && !packument.versions[v]?.stub);
         publishedTime = packument.time || {};
         for (const v of publishedVersions) {
           const dsh = packument.versions[v]?.engines?.dsh;

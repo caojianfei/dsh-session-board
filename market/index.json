@@ -66,7 +66,7 @@
       "versions": [
         {
           "version": "1.1.1",
-          "publishTimestamp": 1798602179,
+          "publishTimestamp": 1798605103,
           "source": {
             "type": "npm"
           },
@@ -94,13 +94,6 @@
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
-          }
-        },
-        {
-          "version": "0.0.0-stage",
-          "publishTimestamp": 1798601772,
-          "source": {
-            "type": "npm"
           }
         }
       ]

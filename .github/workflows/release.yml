@@ -74,6 +74,18 @@ jobs:
             npm publish --access public --dry-run
           } else {
             npm publish --access public --provenance
+            # npm processes new publishes asynchronously (PUT 202); poll registry until version is live.
+            $pkgName = (Get-Content package.json -Raw | ConvertFrom-Json).name
+            $escaped = $pkgName -replace '/', '%2f'
+            $live = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $meta = Invoke-RestMethod -Uri "https://registry.npmjs.org/$escaped" -Headers @{ Accept = 'application/json' } -TimeoutSec 15
+                if ($meta.versions.PSObject.Properties.Name -contains $version) { $live = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 15
+            }
+            if (-not $live) { throw "Published $version not visible on registry after 10 minutes." }
           }
 
       - name: Sync and commit market/index.json
