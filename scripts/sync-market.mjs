@@ -155,6 +155,15 @@ async function main() {
   if (args.has('--check')) {
     // Normalize CRLF -> LF: Windows runners checkout text files with CRLF via core.autocrlf.
     if (current.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) {
+      // Pre-release window: tag CI runs before npm publish finishes and before the
+      // release workflow writes the final index back. If the version is not live on
+      // npm yet, let the release job sync the index after publishing.
+      if (!args.has('--skip-npm') && await isVersionOnNpm()) {
+        // published on npm: strict comparison applies below
+      } else if (!args.has('--skip-npm')) {
+        console.log('[sync-market] package.json version is not yet on npm (pre-release window); index will be synced by the release job.');
+        return;
+      }
       console.error('[sync-market] market/index.json is out of date. Run `node scripts/sync-market.mjs`.');
       process.exit(1);
     }
@@ -166,6 +175,22 @@ async function main() {
     console.log(`[sync-market] Updated market/index.json (${next.plugins[0].versions.length} versions).`);
   } else {
     console.log('[sync-market] market/index.json unchanged.');
+  }
+}
+
+async function isVersionOnNpm() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const scoped = pkg.name.startsWith('@')
+    ? `@${encodeURIComponent(pkg.name.slice(1).split('/')[0])}%2F${encodeURIComponent(pkg.name.split('/')[1])}`
+    : encodeURIComponent(pkg.name);
+  try {
+    const res = await fetch(`https://registry.npmjs.org/${scoped}/${encodeURIComponent(pkg.version)}`, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    return res.ok;
+  } catch {
+    return true; // network error: keep strict check rather than masking a real diff
   }
 }
 
