@@ -153,7 +153,8 @@ async function main() {
   const text = JSON.stringify(next, null, 2) + '\n';
   const current = fs.existsSync(INDEX_PATH) ? fs.readFileSync(INDEX_PATH, 'utf8') : '';
   if (args.has('--check')) {
-    if (current !== text) {
+    // Normalize CRLF -> LF: Windows runners checkout text files with CRLF via core.autocrlf.
+    if (current.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) {
       console.error('[sync-market] market/index.json is out of date. Run `node scripts/sync-market.mjs`.');
       process.exit(1);
     }
