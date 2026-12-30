@@ -82,6 +82,66 @@ test('toast passes DeepSeek Harness AppUserModelID and bundled DSH logo', () => 
   assert.equal(first.appName.startsWith('Snore'), false)
 })
 
+test('clicking a Windows toast activates DSH window and requests opening that Session without pet reply', async () => {
+  const calls = []
+  let toastCallback
+  const fakeNotifier = { notify(options, cb) { calls.push(options); toastCallback = cb } }
+  const wakes = []
+  const routes = new Map()
+  const listeners = new Map()
+  const ctx = {
+    fiber: { entry: { id: 'session-board', options: { name: '@caojianfei/dsh-session-board' } } },
+    logger: { warn() {}, error() {} },
+    get(name) {
+      if (name === 'webServer') return { register: (spec) => { routes.set(spec.path, spec.handler); return () => {} } }
+      if (name === 'sessions') return { list: () => [] }
+      if (name === 'agents') return { get: () => undefined }
+      return undefined
+    },
+    inject(_names, fn) { fn({ effect: (fn2) => { fn2() }, webServer: ctx.get('webServer') }) },
+    effect(fn) { fn() },
+    on(name, fn) { listeners.set(name, [...(listeners.get(name) ?? []), fn]); return () => {} },
+  }
+  apply(ctx, { windowsToast: true, sound: false, notifyCompleted: true, cooldownMs: 0 }, {
+    platform: 'win32',
+    notifier: fakeNotifier,
+    wakeMainWindow: () => { wakes.push(1) },
+  })
+  const emit = (s) => forEach(listeners.get('agent/status'), fn => fn(s))
+  function forEach(list, fn) { for (const item of list ?? []) fn(item) }
+  const fakeSession = { id: 's-toast-open', header: { cwd: 'C:\\demo' }, snapshotEvents: () => [{ type: 'turn/end', seq: 2, time: Date.now(), data: { reason: { kind: 'completed' } } }] }
+  emit({ agent: { session: fakeSession }, status: 'running' })
+  emit({ agent: { session: fakeSession }, status: 'idle' })
+  assert.equal(calls.length, 1)
+  assert.equal(wakes.length, 0, 'sending a toast does not wake the window')
+
+  toastCallback(null, 'activate')
+  assert.equal(wakes.length, 1, 'toast click wakes the main window')
+
+  // Real registered-AUMID click: snoretoast exits 0 without pipe payload -> (null, undefined).
+  emit({ agent: { session: fakeSession }, status: 'running' })
+  emit({ agent: { session: fakeSession }, status: 'idle' })
+  assert.equal(calls.length, 2)
+  toastCallback(null, undefined)
+  assert.equal(wakes.length, 2, 'empty-pipe click (response undefined) also wakes the main window')
+
+  // Timeout and dismiss must NOT wake the window.
+  toastCallback(new Error('exit code 3'), 'timeout')
+  toastCallback(null, 'dismissed')
+  assert.equal(wakes.length, 2, 'timeout and dismiss never wake the window')
+
+  const stateHandler = routes.get('/session-board/state')
+  assert.ok(stateHandler)
+  const body = await new Promise((resolve) => {
+    const req = new EventEmitter()
+    req.method = 'GET'
+    req.url = '/session-board/state'
+    const res = { writeHead() {}, end(text) { resolve(JSON.parse(text)) } }
+    void stateHandler(req, res, { principal: { kind: 'owner' } })
+  })
+  assert.equal(body.openRequest?.sessionId, 's-toast-open')
+})
+
 // ---------------------------------------------------------------------------
 // 2. Config schema marks desktopPet volatile; other fields stay ordinary.
 // ---------------------------------------------------------------------------
@@ -798,6 +858,130 @@ test('immediate retry while failed pet child is still tearing down queues a clea
   state = (await h2.callRoute('/session-board/state', 'GET')).body
   assert.equal(state.desktopPetStatus, 'running', 'retried pet reaches running')
 }, { timeout: 10_000 })
+
+test('pet spawn receives -MainPid and pet open/ack round-trip logs and acks cleanly', async (t) => {
+  const h = buildHostHarness({ initialPet: true, petOpts: { autoReady: true, shutdownDelayMs: 20 } })
+  t.after(() => h.dispose())
+  await tick(120)
+  assert.ok(h.spawned.length >= 1, 'pet spawned')
+  const args = h.spawned[0].cmd
+  assert.ok(args.includes('-MainPid'), 'pet receives -MainPid argument')
+  assert.equal(args[args.indexOf('-MainPid') + 1], String(process.ppid ?? 0), '-MainPid is the Host parent (Electron main) PID')
+
+  // Simulate a pet row click over the real loopback socket and an open-result POST.
+  const startIdx = h.spawned[0].writes.length
+  h.spawned[0].sendMsg({ type: 'open', sessionId: 'session-pet-nav-1', requestId: 'req-nav-1' })
+  await tick(80)
+  const st = (await h.callRoute('/session-board/state', 'GET')).body
+  assert.equal(st.openRequest?.sessionId, 'session-pet-nav-1')
+  assert.equal(st.openRequest?.requestId, 'req-nav-1')
+  const ack = await h.callRoute('/session-board/open-result', 'POST', { requestId: 'req-nav-1', ok: true })
+  assert.equal(ack.status, 200)
+  await tick(40)
+  const openMsg = h.spawned[0].writes.slice(startIdx).find(m => m.type === 'openResult')
+  assert.ok(openMsg, 'pet received openResult reply')
+  assert.equal(openMsg.ok, true)
+  assert.equal(h.warnings.filter(w => w.includes('pet open session failed')).length, 0, 'no failure warnings on successful open')
+})
+
+test('failed pet open sends error back to pet and logs a warning', async (t) => {
+  const h = buildHostHarness({ initialPet: true, petOpts: { autoReady: true, shutdownDelayMs: 20 } })
+  t.after(() => h.dispose())
+  await tick(120)
+  h.spawned[0].sendMsg({ type: 'open', sessionId: 'session-bad', requestId: 'req-bad' })
+  await tick(80)
+  const ack = await h.callRoute('/session-board/open-result', 'POST', { requestId: 'req-bad', ok: false, error: 'not found' })
+  assert.equal(ack.status, 200)
+  await tick(40)
+  const msg = h.spawned[0].writes.find(m => m.type === 'openResult' && m.requestId === 'req-bad')
+  assert.ok(msg && msg.ok === false)
+  assert.ok(h.warnings.some(w => w.includes('pet open session failed: not found')))
+})
+
+test('client pet navigation: window focus during an in-flight poll opens the requested Session and posts open-result', async () => {
+  const code = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+  const noop = () => {}
+  const winListeners = new Map()
+  const addedWin = []
+  const fakeWindow = {
+    __ModuleLoader__: { load(spec) { fakeWindow.__factory = spec.factory } },
+    addEventListener(type, fn) { winListeners.set(type, [...(winListeners.get(type) ?? []), fn]); if (type === 'focus') addedWin.push(fn) },
+    removeEventListener(type, fn) { winListeners.set(type, (winListeners.get(type) ?? []).filter(f => f !== fn)) },
+    location: { href: 'http://127.0.0.1:59000/' },
+  }
+  const fakeDocument = {
+    visibilityState: 'visible', readyState: 'complete', documentElement: { dataset: {} },
+    addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [],
+  }
+  const sandbox = {
+    window: fakeWindow, document: fakeDocument, navigator: { platform: 'Win32' },
+    setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout, queueMicrotask,
+    Map, Set, Date, JSON, Number, String, Boolean, Object, Array, Promise, Math, Error, URL, Symbol,
+    AbortSignal, CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; Object.assign(this, init) } },
+    console: { warn() {}, error() {} },
+    fetch: (...args) => sandbox.__fetch(...args),
+  }
+  sandbox.globalThis = sandbox
+
+  const effects = []
+  const opened = []
+  const acked = []
+  const chimeAllowedState = { settings: { inAppNotification: false, takeoverWorkspace: false, desktopPet: false }, openRequest: null, sessions: {}, notices: [] }
+  let callCount = 0
+  let releaseFirst
+  const firstGate = new Promise(r => { releaseFirst = r })
+
+  sandbox.__fetch = async (url, opts) => {
+    if (opts?.method === 'POST' && String(url).includes('open-result')) {
+      acked.push(JSON.parse(opts.body))
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+    callCount += 1
+    if (callCount === 1) {
+      await firstGate
+      return { ok: true, status: 200, json: async () => ({ ...chimeAllowedState }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ ...chimeAllowedState }) }
+  }
+
+  const react = { useState: (v) => [typeof v === 'function' ? v() : v, noop], useEffect: noop, useMemo: (f) => f(), useCallback: (f) => f, useRef: (v) => ({ current: v }), createElement: () => null, Fragment: 'Fragment' }
+  const proxyDeps = new Proxy({}, { get: (_t, k) => {
+    if (k === 'slots') return { inject: noop, register: () => ({ unmount: noop }), useHost: noop }
+    if (k === 'locale') return { register: noop, bind: () => (k2) => k2 }
+    if (k === 'inject' || k === 'name') return undefined
+    return noop
+  } })
+  const ctx = {
+    effect(fn) { const d = fn(); if (typeof d === 'function') effects.push(d) },
+    locale: { register: noop, bind: () => (k2) => k2 },
+    slots: { inject: noop, register: () => noop },
+    uiWorkspace: { openSession: (id) => { opened.push(id) } },
+    uiSession: { sessionStatus: { mark: noop } },
+    shortcuts: { register: () => noop, subscribe: () => noop },
+    on: noop, get: () => undefined,
+  }
+  let modApi
+  sandbox.window.__ModuleLoader__ = { load(spec) { modApi = spec.factory((id) => id === 'react' ? react : proxyDeps) } }
+  vm.runInNewContext(code, sandbox)
+  modApi.apply(ctx)
+  await tick(10)
+  assert.equal(callCount, 1, 'initial poll is in flight')
+  assert.ok(addedWin.length > 0, 'window focus listener registered')
+
+  // Simulate Host receiving a pet click while our poll is still in flight.
+  chimeAllowedState.openRequest = { requestId: 'req-focus-1', sessionId: 'sess-focus-1', status: 'pending' }
+  addedWin.forEach(fn => fn())
+  await tick(5)
+  assert.equal(callCount, 1, 'focus during in-flight poll does not start a concurrent GET yet')
+  releaseFirst()
+  await tick(30)
+  assert.equal(callCount, 2, 'focus wake triggers a follow-up GET immediately after the in-flight GET completes')
+  assert.deepEqual(opened, ['sess-focus-1'], 'openSession called with the requested session')
+  assert.equal(acked.length, 1)
+  assert.equal(acked[0].requestId, 'req-focus-1')
+  assert.equal(acked[0].ok, true)
+  for (const dispose of effects) dispose()
+})
 
 test('pet-side disable message immediately reports stopping and persists desktopPet:false', async (t) => {
   const h = buildHostHarness({ initialPet: true, petOpts: { autoReady: true, shutdownDelayMs: 120 } })

@@ -610,6 +610,37 @@ export function apply(ctx, config, deps = {}) {
     }
   }
 
+  /**
+   * Ask DSH Desktop's own single-instance handler to restore and focus its main
+   * window. In Desktop's Electron-as-Node Host, `process.execPath` is the DSH
+   * executable; launching it again hands off to the running instance and quits.
+   */
+  const wakeMainWindow = () => {
+    if (typeof deps.wakeMainWindow === 'function') {
+      deps.wakeMainWindow()
+      return
+    }
+    const exe = process.execPath
+    if (!exe || /node(\.exe)?$/i.test(exe)) return
+    try {
+      // Host inherits ELECTRON_RUN_AS_NODE=1 from Electron's utility process.
+      // Launching DSH.exe without stripping it runs a plain Node process that
+      // exits immediately instead of triggering the single-instance focus.
+      const env = { ...process.env }
+      delete env.ELECTRON_RUN_AS_NODE
+      const child = spawnChild(exe, [], {
+        env,
+        cwd: dirname(exe),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      })
+      child.unref?.()
+    } catch (error) {
+      warn(`session-board: waking DSH window failed: ${String(error)}`)
+    }
+  }
+
   const deliverWindowsToast = (notice) => {
     if (platform !== 'win32') return
     try {
@@ -635,10 +666,19 @@ export function apply(ctx, config, deps = {}) {
         // the DSH logo that ships with the plugin.
         icon: TOAST_ICON,
         sound,
-        // Returning without waiting keeps delivery fire-and-forget; errors
-        // surface through the callback below.
         wait: false,
-      }, (error) => {
+      }, (error, response) => {
+        // node-notifier resolves on snoretoast's pipe result; clicking the
+        // banner yields 'activate'. Bring DSH forward and open that Session.
+        // With a registered AppUserModelID (non-fallback mode), snoretoast's
+        // Activated handler exits with code 0 without writing to the named
+        // pipe, so node-notifier reports `(null, undefined)` on a body click.
+        // Dismissal reports 'dismissed' and timeout reports 'timeout', so
+        // matching `(null, undefined)` only triggers on an actual click.
+        if (response === 'activate' || (error === null && response === undefined)) {
+          wakeMainWindow()
+          requestOpen(notice.sessionId)
+        }
         // Exit code 3 is snoretoast's normal EVENT_TIMEOUT exit once the banner
         // disappears from screen (node-notifier maps it to 'timeout' too). It is
         // not a delivery failure — the toast already appeared and timed out.
@@ -886,13 +926,15 @@ export function apply(ctx, config, deps = {}) {
     // Echo the pet's own requestId so openResult routes back to the click
     // that raised it; a stale pending request is simply replaced.
     const id = typeof petRequestId === 'string' && petRequestId !== '' ? petRequestId.slice(0, 64) : String(++openSeq)
-    openRequest = { seq: ++openSeq, requestId: id, sessionId: sessionId.slice(0, 128), status: 'pending' }
+    const petId = typeof petRequestId === 'string' && petRequestId !== '' ? petRequestId.slice(0, 64) : null
+    openRequest = { seq: ++openSeq, requestId: id, sessionId: sessionId.slice(0, 128), status: 'pending', ...(petId !== null ? { petRequestId: petId } : {}) }
     return id
   }
 
   const acceptOpenResult = (requestId, ok, error) => {
     if (openRequest?.requestId !== requestId) return false
-    petSend({ type: 'openResult', requestId, ok, error: ok ? '' : String(error ?? '') })
+    if (!ok) warn(`session-board: pet open session failed: ${String(error ?? '')}`)
+    if (openRequest.petRequestId) petSend({ type: 'openResult', requestId, ok, error: ok ? '' : String(error ?? '') })
     openRequest = null
     return true
   }
@@ -1293,6 +1335,7 @@ export function apply(ctx, config, deps = {}) {
         '-File', join(PLUGIN_DIR, 'pet', 'pet.ps1'),
         '-Port', String(listenPort),
         '-Token', token,
+        '-MainPid', String(process.ppid ?? 0),
       ], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],

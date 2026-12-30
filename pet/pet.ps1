@@ -6,7 +6,8 @@
 # clicking a row asks DSH to open the real Session.
 param(
     [int]$Port,
-    [string]$Token
+    [string]$Token,
+    [int]$MainPid = 0
 )
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -24,6 +25,7 @@ $script:PetState = @{
     Closing = $false; Ready = $false; HelloSent = $false
     LastTapMs = $null; PendingTapMs = $null; DoubleClickMs = [System.Windows.Forms.SystemInformation]::DoubleClickTime; MenuOpen = $false
     TuckedPreferred = $false; TuckedEdge = $null; SlidOut = $false; HideTuckAt = $null; LastCursorX = 0.0
+    MainPid = $MainPid
 }
 
 . (Join-Path $PSScriptRoot 'animation.ps1')
@@ -391,13 +393,15 @@ function Open-PetRow([int]$Index) {
     $rows = $state.Board.Window.Tag.Rows
     if ($Index -lt 0 -or $Index -ge $rows.Count) { return }
     $session = $rows[$Index].Session
-    # Restore DSH first so navigation lands in the taskbar window, not invisibly.
-    [WhaleWin32]::RestoreDsh()
     $state.BusySession = [string]$session.id
     $state.BusyAt = Get-Date
     $state.Error = $null
     $state.ActiveRequestId = [guid]::NewGuid().ToString('N')
     Send-PetMessage @{ type = 'open'; sessionId = [string]$session.id; requestId = $state.ActiveRequestId }
+    # Pure C# synchronous launch (CreateProcess, a few ms, UseShellExecute=false)
+    # asks DSH's own single-instance handler to restore and focus its main window.
+    # Never run PowerShell scriptblocks on an unmanaged thread pool worker.
+    [void][WhaleWin32]::RequestMainWindowWake([int]$state.MainPid, 2000)
     Set-BoardFooter
 }
 function Invoke-PetRetry {

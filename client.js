@@ -1168,6 +1168,7 @@ window.__ModuleLoader__.load({
       let timer = null
       let stopped = false
       let inflight = false
+      let refreshAgain = false
       let listening = false
 
       const publish = (patch) => {
@@ -1178,8 +1179,15 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function refresh() {
-        if (stopped || inflight) return
+      async function refresh(force = false) {
+        if (stopped) return
+        if (inflight) {
+          // A window-focus wake must not be swallowed by an in-flight poll:
+          // opening a session from the pet foregrounds DSH first, and its
+          // pending openRequest should be fetched as soon as this poll ends.
+          if (force === true) refreshAgain = true
+          return
+        }
         inflight = true
         try {
           const chimeAllowed = current.state?.settings?.inAppNotification !== false && chimeReady()
@@ -1201,11 +1209,15 @@ window.__ModuleLoader__.load({
           publish({ online: false, error: String(error?.message ?? error) })
         } finally {
           inflight = false
+          if (refreshAgain) {
+            refreshAgain = false
+            if (!stopped) void refresh()
+          }
         }
       }
 
       const wake = () => {
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') void refresh()
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') void refresh(true)
       }
 
       function start() {

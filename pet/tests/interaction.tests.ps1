@@ -59,7 +59,23 @@ if ($source -match '\[ref\]\s*\$[A-Za-z_][\w.]*\.[A-Za-z]') {
 if ($source -match '\$state\.Stage\.CaptureMouse\(') {
     throw 'pointer capture must belong to the Button under the sprite, not the stage canvas'
 }
+# Main-window wake goes exclusively through DSH's official single-instance
+# handoff (never external ShowWindow / SetForegroundWindow on DSH windows).
 $nativeSource = Get-Content -LiteralPath (Join-Path $petDir 'native.ps1') -Raw -Encoding UTF8
+foreach ($forbidden in @('ShowWindow(', 'SetForegroundWindow(', 'BringWindowToTop(', 'SetWindowPos(', 'FindWindow(', 'RestoreDsh', 'ActivateMainWindow')) {
+    if ($nativeSource -replace '\[DllImport\("user32\.dll"\)\]\s*public static extern bool SetWindowPos[^;]+;', '' -match [regex]::Escape($forbidden)) {
+        throw "native.ps1 must not manipulate DSH windows externally: found $forbidden"
+    }
+}
+if ($nativeSource -notmatch 'RequestMainWindowWake' -or $nativeSource -notmatch 'ResolveDshExe') {
+    throw 'native.ps1 must trigger DSH single-instance wake by launching the DSH executable directly'
+}
+if ($nativeSource -match 'dsh://') { throw 'dsh:// protocol shell activation is retired' }
+# Guard debounce and foreground check signatures without launching real processes.
+if ([WhaleWin32]::IsMainWindowForeground([int]$PID) -isnot [bool]) { throw 'IsMainWindowForeground must return bool' }
+if ($source -notmatch '\[WhaleWin32\]::RequestMainWindowWake' -or $source -match 'ActivateMainWindow|Start-PetMainWindowFocusPoll|RestoreDsh|QueueUserWorkItem') {
+    throw 'pet.ps1 must wake DSH via synchronous C# RequestMainWindowWake (never ThreadPool scriptblocks)'
+}
 if ($nativeSource -match 'GetCursorPos\([^)]*\)' -and $nativeSource -notmatch 'ReadCursor\(\[ref\]\$point\)') {
     throw 'native cursor wrapper must fill a whole POINT local'
 }
